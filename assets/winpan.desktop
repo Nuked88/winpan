@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Gestione computer
+Name[en]=Computer Management
+GenericName=WinPan
+Comment=Dispositivi, servizi, eventi e dischi in stile Windows
+Exec=winpan
+Icon=computer
+Terminal=false
+Categories=System;Settings;Monitor;
+Keywords=compmgmt;dispositivi;servizi;eventi;log;dischi;device manager;services;
+StartupWMClass=winpan

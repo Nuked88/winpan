@@ -1,0 +1,523 @@
+//! "Gestione dispositivi": hardware read from sysfs (the same data udev uses),
+//! grouped into the categories a Windows user expects.
+
+use crate::util::{IdDb, parse_hex, read_attr};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Category {
+    Batteries,
+    Bluetooth,
+    Cameras,
+    Computer,
+    AudioControllers,
+    StorageControllers,
+    UsbControllers,
+    SystemDevices,
+    HumanInterface,
+    Monitors,
+    Mice,
+    Processors,
+    NetworkAdapters,
+    DisplayAdapters,
+    Keyboards,
+    DiskDrives,
+    UsbDevices,
+    Other,
+}
+
+impl Category {
+    pub fn label(self) -> &'static str {
+        match self {
+            Category::Batteries => "Batterie",
+            Category::Bluetooth => "Bluetooth",
+            Category::Cameras => "Fotocamere",
+            Category::Computer => "Computer",
+            Category::AudioControllers => "Controller audio, video e giochi",
+            Category::StorageControllers => "Controller di archiviazione",
+            Category::UsbControllers => "Controller USB (Universal Serial Bus)",
+            Category::SystemDevices => "Dispositivi di sistema",
+            Category::HumanInterface => "Dispositivi HID (Human Interface Device)",
+            Category::Monitors => "Monitor",
+            Category::Mice => "Mouse e altri dispositivi di puntamento",
+            Category::Processors => "Processori",
+            Category::NetworkAdapters => "Schede di rete",
+            Category::DisplayAdapters => "Schede video",
+            Category::Keyboards => "Tastiere",
+            Category::DiskDrives => "Unità disco",
+            Category::UsbDevices => "Dispositivi USB",
+            Category::Other => "Altri dispositivi",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Category::Batteries => "🔋",
+            Category::Bluetooth => "📶",
+            Category::Cameras => "📷",
+            Category::Computer => "💻",
+            Category::AudioControllers => "🔊",
+            Category::StorageControllers => "🗄",
+            Category::UsbControllers | Category::UsbDevices => "🔌",
+            Category::SystemDevices => "⚙",
+            Category::HumanInterface => "🎮",
+            Category::Monitors => "🖵",
+            Category::Mice => "🖱",
+            Category::Processors => "🔲",
+            Category::NetworkAdapters => "🖧",
+            Category::DisplayAdapters => "🖼",
+            Category::Keyboards => "⌨",
+            Category::DiskDrives => "🖴",
+            Category::Other => "❓",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Device {
+    pub category: Category,
+    pub name: String,
+    pub manufacturer: String,
+    pub location: String,
+    pub driver: Option<String>,
+    /// Shown with a yellow warning sign, like Windows' "Code 28".
+    pub problem: Option<String>,
+    /// Extra properties for the "Dettagli" tab.
+    pub details: Vec<(String, String)>,
+}
+
+impl Device {
+    fn new(category: Category, name: impl Into<String>) -> Self {
+        Self {
+            category,
+            name: name.into(),
+            manufacturer: String::new(),
+            location: String::new(),
+            driver: None,
+            problem: None,
+            details: Vec::new(),
+        }
+    }
+
+    pub fn status_text(&self) -> String {
+        match &self.problem {
+            Some(p) => p.clone(),
+            None => "Il dispositivo funziona correttamente.".into(),
+        }
+    }
+
+    pub fn driver_version(&self) -> Option<String> {
+        let d = self.driver.as_ref()?;
+        read_attr(format!("/sys/module/{d}/version"))
+    }
+}
+
+fn driver_of(dev: &Path) -> Option<String> {
+    fs::read_link(dev.join("driver"))
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+}
+
+fn entries(dir: &str) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|rd| rd.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+pub fn scan() -> Vec<Device> {
+    let pci_db = IdDb::load(&[
+        "/usr/share/hwdata/pci.ids",
+        "/usr/share/misc/pci.ids",
+        "/usr/share/pci.ids",
+    ]);
+    let usb_db = IdDb::load(&[
+        "/usr/share/hwdata/usb.ids",
+        "/usr/share/misc/usb.ids",
+        "/var/lib/usbutils/usb.ids",
+    ]);
+
+    let mut out = Vec::new();
+    scan_computer(&mut out);
+    scan_cpus(&mut out);
+    scan_pci(&pci_db, &mut out);
+    scan_usb(&usb_db, &mut out);
+    scan_input(&mut out);
+    scan_block(&mut out);
+    scan_monitors(&mut out);
+    scan_batteries(&mut out);
+    out.sort_by(|a, b| {
+        a.category
+            .label()
+            .cmp(b.category.label())
+            .then(a.name.cmp(&b.name))
+    });
+    out
+}
+
+fn scan_computer(out: &mut Vec<Device>) {
+    let dmi = "/sys/class/dmi/id";
+    let vendor = read_attr(format!("{dmi}/sys_vendor")).unwrap_or_default();
+    let product = read_attr(format!("{dmi}/product_name"));
+    let arch = std::env::consts::ARCH;
+    let mut d = Device::new(Category::Computer, format!("PC basato su {arch}"));
+    d.manufacturer = vendor;
+    if let Some(p) = product {
+        d.details.push(("Modello".into(), p));
+    }
+    for (label, attr) in [
+        ("Scheda madre", "board_name"),
+        ("Versione BIOS/UEFI", "bios_version"),
+        ("Data BIOS/UEFI", "bios_date"),
+    ] {
+        if let Some(v) = read_attr(format!("{dmi}/{attr}")) {
+            d.details.push((label.into(), v));
+        }
+    }
+    d.details.push((
+        "Firmware".into(),
+        if Path::new("/sys/firmware/efi").exists() {
+            "UEFI".into()
+        } else {
+            "BIOS legacy".into()
+        },
+    ));
+    out.push(d);
+}
+
+fn scan_cpus(out: &mut Vec<Device>) {
+    let Ok(info) = fs::read_to_string("/proc/cpuinfo") else {
+        return;
+    };
+    for (i, block) in info
+        .split("\n\n")
+        .filter(|b| b.contains("processor"))
+        .enumerate()
+    {
+        let field = |k: &str| {
+            block.lines().find_map(|l| {
+                let (a, b) = l.split_once(':')?;
+                (a.trim() == k).then(|| b.trim().to_string())
+            })
+        };
+        let name = field("model name")
+            .or_else(|| field("Model"))
+            .unwrap_or_else(|| "Processore".into());
+        let mut d = Device::new(Category::Processors, name);
+        d.manufacturer = field("vendor_id").unwrap_or_default();
+        d.location = format!("CPU {i}");
+        if let Some(mhz) = field("cpu MHz") {
+            d.details.push(("Frequenza attuale (MHz)".into(), mhz));
+        }
+        if let Some(c) = field("cpu cores") {
+            d.details.push(("Core fisici".into(), c));
+        }
+        d.driver = read_attr(format!(
+            "/sys/devices/system/cpu/cpu{i}/cpufreq/scaling_driver"
+        ));
+        out.push(d);
+    }
+}
+
+fn scan_pci(db: &IdDb, out: &mut Vec<Device>) {
+    for dev in entries("/sys/bus/pci/devices") {
+        let class = read_attr(dev.join("class"))
+            .and_then(|c| parse_hex(&c))
+            .unwrap_or(0);
+        let vendor = read_attr(dev.join("vendor"))
+            .and_then(|c| parse_hex(&c))
+            .unwrap_or(0) as u16;
+        let device = read_attr(dev.join("device"))
+            .and_then(|c| parse_hex(&c))
+            .unwrap_or(0) as u16;
+        let base = (class >> 16) as u8;
+        let sub = ((class >> 8) & 0xff) as u8;
+        let category = match (base, sub) {
+            (0x01, _) => Category::StorageControllers,
+            (0x02, _) | (0x0d, _) => Category::NetworkAdapters,
+            (0x03, _) => Category::DisplayAdapters,
+            (0x04, _) => Category::AudioControllers,
+            (0x0c, 0x03) => Category::UsbControllers,
+            (0x05, _) | (0x06, _) | (0x08, _) | (0x0c, _) | (0x11, _) => Category::SystemDevices,
+            _ => Category::Other,
+        };
+        let vname = db.vendor(vendor).map(str::to_string);
+        let name = db
+            .device(vendor, device)
+            .map(str::to_string)
+            .or_else(|| read_attr(dev.join("label")))
+            .unwrap_or_else(|| format!("Dispositivo PCI {vendor:04x}:{device:04x}"));
+        let mut d = Device::new(category, name);
+        d.manufacturer = vname.unwrap_or_else(|| format!("Produttore {vendor:04x}"));
+        let addr = file_name(&dev);
+        d.location = format!("Bus PCI {addr}");
+        d.driver = driver_of(&dev);
+        let needs_driver = matches!(
+            category,
+            Category::NetworkAdapters
+                | Category::DisplayAdapters
+                | Category::AudioControllers
+                | Category::UsbControllers
+                | Category::StorageControllers
+                | Category::Other
+        );
+        if d.driver.is_none() && needs_driver {
+            d.problem =
+                Some("I driver per questo dispositivo non sono installati. (Codice 28)".into());
+        }
+        d.details.push((
+            "ID hardware".into(),
+            format!("PCI\\VEN_{vendor:04X}&DEV_{device:04X}"),
+        ));
+        d.details.push(("Classe".into(), format!("{class:06x}")));
+        if let Some(m) = read_attr(dev.join("modalias")) {
+            d.details.push(("Modalias".into(), m));
+        }
+        d.details
+            .push(("Percorso sysfs".into(), dev.display().to_string()));
+        out.push(d);
+    }
+}
+
+fn scan_usb(db: &IdDb, out: &mut Vec<Device>) {
+    for dev in entries("/sys/bus/usb/devices") {
+        let id = file_name(&dev);
+        if id.contains(':') {
+            continue; // interfaces, not devices
+        }
+        let vendor = read_attr(dev.join("idVendor"))
+            .and_then(|c| parse_hex(&c))
+            .unwrap_or(0) as u16;
+        let product = read_attr(dev.join("idProduct"))
+            .and_then(|c| parse_hex(&c))
+            .unwrap_or(0) as u16;
+        let root_hub = id.starts_with("usb");
+        let dev_class = read_attr(dev.join("bDeviceClass"))
+            .and_then(|c| parse_hex(&c))
+            .unwrap_or(0);
+
+        // Interface classes decide the category (HID, audio, video, ...).
+        let mut ifaces: Vec<(u32, u32)> = Vec::new();
+        for iface in entries(&dev.display().to_string()) {
+            if !file_name(&iface).contains(':') {
+                continue;
+            }
+            let c = read_attr(iface.join("bInterfaceClass"))
+                .and_then(|c| parse_hex(&c))
+                .unwrap_or(0);
+            let p = read_attr(iface.join("bInterfaceProtocol"))
+                .and_then(|c| parse_hex(&c))
+                .unwrap_or(0);
+            ifaces.push((c, p));
+        }
+        let has = |c: u32| ifaces.iter().any(|(ic, _)| *ic == c);
+        let category = if root_hub || dev_class == 0x09 {
+            Category::UsbControllers
+        } else if has(0x0e) {
+            Category::Cameras
+        } else if has(0xe0) {
+            Category::Bluetooth
+        } else if has(0x01) {
+            Category::AudioControllers
+        } else if has(0x03) {
+            Category::HumanInterface
+        } else {
+            Category::UsbDevices
+        };
+
+        let name = if root_hub {
+            let ver = read_attr(dev.join("version")).unwrap_or_default();
+            format!("Hub radice USB (USB {})", ver.trim())
+        } else if dev_class == 0x09 {
+            "Hub USB generico".into()
+        } else {
+            read_attr(dev.join("product"))
+                .or_else(|| db.device(vendor, product).map(str::to_string))
+                .unwrap_or_else(|| format!("Dispositivo USB {vendor:04x}:{product:04x}"))
+        };
+        let mut d = Device::new(category, name);
+        d.manufacturer = read_attr(dev.join("manufacturer"))
+            .or_else(|| db.vendor(vendor).map(str::to_string))
+            .unwrap_or_default();
+        let busnum = read_attr(dev.join("busnum")).unwrap_or_default();
+        let devnum = read_attr(dev.join("devnum")).unwrap_or_default();
+        d.location = format!("Porta {id} (bus {busnum}, dispositivo {devnum})");
+        d.driver = driver_of(&dev);
+        d.details.push((
+            "ID hardware".into(),
+            format!("USB\\VID_{vendor:04X}&PID_{product:04X}"),
+        ));
+        if let Some(s) = read_attr(dev.join("speed")) {
+            d.details.push(("Velocità (Mbit/s)".into(), s));
+        }
+        if let Some(s) = read_attr(dev.join("serial")) {
+            d.details.push(("Numero di serie".into(), s));
+        }
+        d.details
+            .push(("Percorso sysfs".into(), dev.display().to_string()));
+        out.push(d);
+    }
+}
+
+fn scan_input(out: &mut Vec<Device>) {
+    for dev in entries("/sys/class/input") {
+        let id = file_name(&dev);
+        if !id.starts_with("input") {
+            continue;
+        }
+        let Some(name) = read_attr(dev.join("name")) else {
+            continue;
+        };
+        let lower = name.to_lowercase();
+        let has_mouse_handler = entries(&dev.display().to_string())
+            .iter()
+            .any(|p| file_name(p).starts_with("mouse"));
+        let category = if lower.contains("keyboard") {
+            Category::Keyboards
+        } else if has_mouse_handler
+            || lower.contains("mouse")
+            || lower.contains("touchpad")
+            || lower.contains("trackpoint")
+        {
+            Category::Mice
+        } else if lower.contains("button")
+            || lower.contains("lid switch")
+            || lower.contains("video bus")
+        {
+            Category::SystemDevices
+        } else {
+            Category::HumanInterface
+        };
+        let mut d = Device::new(category, name);
+        d.location = read_attr(dev.join("phys")).unwrap_or_else(|| id.clone());
+        d.driver = driver_of(&dev.join("device"));
+        d.details.push(("Nodo input".into(), id));
+        if let Some(m) = read_attr(dev.join("modalias")) {
+            d.details.push(("Modalias".into(), m));
+        }
+        out.push(d);
+    }
+}
+
+fn scan_block(out: &mut Vec<Device>) {
+    for dev in entries("/sys/block") {
+        let id = file_name(&dev);
+        if ["loop", "ram", "zram", "dm-", "fd", "sr"]
+            .iter()
+            .any(|p| id.starts_with(p))
+        {
+            continue;
+        }
+        let vendor = read_attr(dev.join("device/vendor"))
+            .filter(|v| !v.starts_with("0x"))
+            .unwrap_or_default();
+        let model = read_attr(dev.join("device/model")).unwrap_or_else(|| id.clone());
+        let name = format!("{} {}", vendor, model).trim().to_string();
+        let mut d = Device::new(Category::DiskDrives, name);
+        d.manufacturer = vendor;
+        d.location = format!("/dev/{id}");
+        d.driver = driver_of(&dev.join("device")).or_else(|| driver_of(&dev.join("device/device")));
+        let sectors: u64 = read_attr(dev.join("size"))
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
+        d.details
+            .push(("Capacità".into(), crate::util::human_size(sectors * 512)));
+        let rot = read_attr(dev.join("queue/rotational")).unwrap_or_default();
+        d.details.push((
+            "Tipo".into(),
+            if rot == "1" {
+                "HDD (disco rotante)".into()
+            } else {
+                "SSD / memoria flash".into()
+            },
+        ));
+        if let Some(s) = read_attr(dev.join("device/serial")) {
+            d.details.push(("Numero di serie".into(), s));
+        }
+        if read_attr(dev.join("removable")).as_deref() == Some("1") {
+            d.details.push(("Rimovibile".into(), "Sì".into()));
+        }
+        out.push(d);
+    }
+}
+
+/// Reads the monitor name from the EDID "display product name" descriptor.
+fn edid_name(edid: &[u8]) -> Option<String> {
+    if edid.len() < 128 {
+        return None;
+    }
+    for i in 0..4 {
+        let off = 54 + i * 18;
+        let blk = &edid[off..off + 18];
+        if blk[0] == 0 && blk[1] == 0 && blk[3] == 0xfc {
+            let s: String = blk[5..]
+                .iter()
+                .take_while(|&&c| c != 0x0a)
+                .map(|&c| c as char)
+                .collect();
+            let s = s.trim().to_string();
+            if !s.is_empty() {
+                return Some(s);
+            }
+        }
+    }
+    None
+}
+
+fn scan_monitors(out: &mut Vec<Device>) {
+    for dev in entries("/sys/class/drm") {
+        let id = file_name(&dev);
+        if !id.contains('-') || read_attr(dev.join("status")).as_deref() != Some("connected") {
+            continue;
+        }
+        let connector = id
+            .split_once('-')
+            .map(|(_, c)| c.to_string())
+            .unwrap_or(id.clone());
+        let edid = fs::read(dev.join("edid")).unwrap_or_default();
+        let name = edid_name(&edid).unwrap_or_else(|| "Monitor PnP generico".into());
+        let mut d = Device::new(Category::Monitors, name);
+        d.location = format!("Connettore {connector}");
+        d.driver = Some("drm".into());
+        if let Some(m) = read_attr(dev.join("modes"))
+            && let Some(first) = m.lines().next()
+        {
+            d.details
+                .push(("Risoluzione preferita".into(), first.to_string()));
+        }
+        out.push(d);
+    }
+}
+
+fn scan_batteries(out: &mut Vec<Device>) {
+    for dev in entries("/sys/class/power_supply") {
+        let typ = read_attr(dev.join("type")).unwrap_or_default();
+        let id = file_name(&dev);
+        let (cat, name) = match typ.as_str() {
+            "Battery" => (
+                Category::Batteries,
+                read_attr(dev.join("model_name")).unwrap_or_else(|| format!("Batteria {id}")),
+            ),
+            "Mains" => (Category::Batteries, "Adattatore CA".to_string()),
+            _ => continue,
+        };
+        let mut d = Device::new(cat, name);
+        d.manufacturer = read_attr(dev.join("manufacturer")).unwrap_or_default();
+        d.location = id;
+        if let Some(c) = read_attr(dev.join("capacity")) {
+            d.details.push(("Carica (%)".into(), c));
+        }
+        if let Some(s) = read_attr(dev.join("status")) {
+            d.details.push(("Stato".into(), s));
+        }
+        out.push(d);
+    }
+}
