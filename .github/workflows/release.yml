@@ -46,10 +46,12 @@ jobs:
       # glibc 2.28: runs on distributions from 2018 on.
       - run: cargo zigbuild --release --target ${{ matrix.arch }}-unknown-linux-gnu.2.28
       - name: Get appimagetool
+        # GitHub's download servers sometimes answer with a transient error: retry.
         run: |
-          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          get() { curl -fsSL --retry 6 --retry-delay 5 --retry-all-errors -o "$1" "$2"; }
+          get appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
-          curl -fsSL -o runtime https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-${{ matrix.arch }}
+          get runtime https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-${{ matrix.arch }}
       - run: packaging/build-packages.sh ${{ matrix.arch }} ./appimagetool ./runtime
       - uses: actions/upload-artifact@v4
         with:
