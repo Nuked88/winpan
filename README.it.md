@@ -2,6 +2,8 @@
 
 [English](README.md) · **Italiano**
 
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/C0C0AJECJ)
+
 Chi arriva da Windows cerca subito **Gestione computer** (`compmgmt.msc`): dispositivi, servizi,
 registro eventi, dischi, utenti. Su Linux le stesse informazioni ci sono tutte, ma sparse tra
 `lspci`, `systemctl`, `journalctl`, `lsblk` e varie app diverse. WinPan le riunisce in **un'unica
@@ -109,22 +111,38 @@ le liste non saltano né lampeggiano quando i dati si aggiornano.
 
 ## Installazione
 
-Nella pagina [Releases](https://github.com/Nuked88/winpan/releases) c'è `winpan-x86_64-linux`:
-un solo file, senza dipendenze da installare. Funziona su **tutte le distribuzioni con glibc 2.28
-o più recente** (più o meno dal 2018 in poi: Ubuntu 20.04+, Debian 10+, Mint 20+, Fedora 29+,
-RHEL/Alma/Rocky 8+, openSUSE Leap 15.3+, Arch…).
+Nella pagina [Releases](https://github.com/Nuked88/winpan/releases/latest) WinPan c'è in vari
+formati, per PC a 64 bit (x86_64) e ARM (aarch64, per esempio Raspberry Pi 4/5). Funzionano tutti
+su **qualsiasi distribuzione con glibc 2.28 o più recente** (più o meno dal 2018 in poi: Ubuntu
+20.04+, Debian 10+, Mint 20+, Fedora 29+, RHEL/Alma/Rocky 8+, openSUSE Leap 15.3+, Arch…).
+
+| Usi | Scarica | Come |
+|---|---|---|
+| Ubuntu, Debian, Mint, Pop!_OS, Zorin, elementary | `winpan_…_amd64.deb` | Doppio clic: lo installa il gestore software |
+| Fedora, openSUSE, RHEL, Alma, Rocky | `winpan-….x86_64.rpm` | Doppio clic: lo installa il gestore software |
+| Qualsiasi distribuzione, senza installare | `WinPan-…-x86_64.AppImage` | Consenti l'esecuzione (clic destro → Proprietà), poi doppio clic |
+| Qualsiasi distribuzione, file singolo | `winpan-…-x86_64-linux` | `chmod +x`, poi avvialo con `--install` |
+
+Al primo avvio da AppImage o da file singolo WinPan propone di aggiungersi al menu delle
+applicazioni con un clic, senza terminale. Da terminale si fa lo stesso con `--install`:
 
 ```bash
-chmod +x winpan-x86_64-linux
-./winpan-x86_64-linux --install
+chmod +x winpan-*-x86_64-linux
+./winpan-*-x86_64-linux --install
 ```
 
-`--install` copia WinPan in `~/.local/bin`, aggiunge **Gestione computer** al menu delle
-applicazioni (con la sua icona) e, con Dash to Panel su GNOME, al menu del clic destro sul
-pulsante delle applicazioni, accanto a *Registro degli eventi* e *Gestione disco* (come il menu
-Win+X di Windows). Con `--system` lo installa per tutti gli utenti (chiede la password
+`--install` copia WinPan in `~/.local/bin` e aggiunge **Gestione computer** al menu delle
+applicazioni con la sua icona. Con `--system` lo installa per tutti gli utenti (chiede la password
 di amministratore); `--uninstall` toglie tutto. Senza opzioni il programma si avvia e basta, e
 *File → Aggiungi al menu delle applicazioni* fa la stessa cosa di `--install`.
+
+### Menu del clic destro sulla barra (Dash to Panel)
+
+Su Windows il clic destro sul pulsante Start (Win+X) apre un menu con *Gestione computer*,
+*Visualizzatore eventi*, *Gestione disco*… GNOME con l'estensione **Dash to Panel** ha lo stesso
+tipo di menu sul pulsante delle applicazioni. Quando installi WinPan (con `--install`, con la
+proposta al primo avvio o dal menu *File*) aggiunge **Gestione computer** a quel menu, subito
+sotto *Gestione disco*. `--uninstall` la toglie e lascia stare le altre voci.
 
 Compilazione da sorgente, requisiti, barra del titolo, modalità dimostrativa e struttura del
 codice sono descritti nel [README in inglese](README.md#installation).
@@ -135,3 +153,11 @@ I testi sono scritti in inglese nel codice dentro `tr!("…")`; ogni lingua è u
 `(inglese, traduzione)` in `src/i18n/`. Per aggiungere una lingua basta copiare
 `src/i18n/it.rs`, tradurre la seconda colonna e aggiungere la lingua a `Lang` in
 `src/i18n/mod.rs`.
+
+## Licenza e sostegno
+
+WinPan è software libero sotto la [GNU GPL v3 o successiva](LICENSE): puoi usarlo, studiarlo,
+condividerlo e modificarlo, e le versioni che distribuisci devono restare libere con la stessa
+licenza, citando l'autore originale.
+
+Se WinPan ti è utile puoi sostenerne lo sviluppo su [Ko-fi](https://ko-fi.com/C0C0AJECJ) ♥

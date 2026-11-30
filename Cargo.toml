@@ -1,7 +1,13 @@
 [package]
 name = "winpan"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
+description = "Computer Management for Linux: devices, services, events, disks, users and groups in the familiar Windows layout"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/Nuked88/winpan"
+homepage = "https://github.com/Nuked88/winpan"
+readme = "README.md"
+authors = ["Nuked88"]
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
@@ -12,3 +18,38 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 winit = { version = "0.30.13", default-features = false, features = ["x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
 zbus = "6.6.0"
+
+[profile.release]
+strip = true
+
+# Release packages (see packaging/build-packages.sh and .github/workflows/release.yml).
+[package.metadata.deb]
+maintainer = "Nuked88 <https://github.com/Nuked88/winpan>"
+section = "admin"
+priority = "optional"
+depends = "libc6 (>= 2.28)"
+recommends = "pkexec | policykit-1, systemd, util-linux"
+extended-description = """\
+WinPan brings together what Windows users look for in Computer Management:
+Device Manager, Services, Event Viewer, Disk Management (read only), Task
+Scheduler, Shared Folders, Local Users and Groups and Performance, in one
+window with the console tree, details and Actions pane."""
+assets = [
+    ["target/release/winpan", "usr/bin/", "755"],
+    ["assets/winpan.desktop", "usr/share/applications/", "644"],
+    ["assets/winpan.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["README.md", "usr/share/doc/winpan/README.md", "644"],
+]
+
+[package.metadata.generate-rpm]
+summary = "Computer Management for Linux, in the familiar Windows layout"
+auto-req = "no"
+assets = [
+    { source = "target/release/winpan", dest = "/usr/bin/winpan", mode = "755" },
+    { source = "assets/winpan.desktop", dest = "/usr/share/applications/winpan.desktop", mode = "644" },
+    { source = "assets/winpan.svg", dest = "/usr/share/icons/hicolor/scalable/apps/winpan.svg", mode = "644" },
+    { source = "README.md", dest = "/usr/share/doc/winpan/README.md", mode = "644", doc = true },
+]
+
+[package.metadata.generate-rpm.requires]
+glibc = ">= 2.28"

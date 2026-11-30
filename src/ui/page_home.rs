@@ -3,6 +3,72 @@
 use super::*;
 
 impl WinPanApp {
+    /// First start from a download (AppImage, single file) or from a package: offer to put
+    /// WinPan in the applications menu and in the taskbar's right-click menu.
+    fn install_offer(&mut self, ui: &mut Ui) {
+        let Some((menu, taskbar)) = self.offer.filter(|_| !self.offer_dismissed) else {
+            return;
+        };
+        let p = pal(ui);
+        let mut add = false;
+        let mut later = false;
+        let mut never = false;
+        card_frame(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("📥").size(24.0).color(IC_BLUE));
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(if menu {
+                            tr!("Add WinPan to the applications menu?")
+                        } else {
+                            tr!("Add \"Computer Management\" to the taskbar menu?")
+                        })
+                        .strong(),
+                    );
+                    ui.label(
+                        RichText::new(match (menu, taskbar) {
+                            (true, true) => tr!("So you can open it like any other app, and with a right-click on the applications button of the taskbar, as with Win+X on Windows."),
+                            (true, false) => tr!("So you can open it like any other app, without looking for the file you downloaded."),
+                            _ => tr!("It appears with a right-click on the applications button of the taskbar, as with Win+X on Windows."),
+                        })
+                        .color(p.text_muted),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        add = ui.button(tr!("📥  Add")).clicked();
+                        later = ui.button(tr!("Not now")).clicked();
+                        never = ui.button(tr!("Don't ask again")).clicked();
+                    });
+                });
+            });
+        });
+        ui.add_space(8.0);
+        if add {
+            let r = if menu {
+                crate::install::install(false)
+            } else if crate::install::add_taskbar_shortcut() {
+                Ok(tr!("Added to the right-click menu of the applications button.").into())
+            } else {
+                Err(tr!("The taskbar menu could not be changed.").into())
+            };
+            match r {
+                Ok(m) => {
+                    self.installed = true;
+                    self.status = format!("✔ {}", m.lines().next().unwrap_or(""));
+                    self.offer = None;
+                }
+                Err(e) => self.error_dialog = Some((tr!("Install").into(), e)),
+            }
+        }
+        if later {
+            self.offer = None;
+        }
+        if never {
+            self.offer_dismissed = true;
+        }
+    }
+
     pub(super) fn page_home(&mut self, ui: &mut Ui, node: Node) {
         let ctx = ui.ctx().clone();
         let p = pal(ui);
@@ -28,6 +94,7 @@ impl WinPanApp {
                 let mut go: Option<Node> = None;
                 let mut go_events_errors = false;
                 if node == Node::Root {
+                    self.install_offer(ui);
                     ui.add_space(4.0);
                     ui.label(RichText::new(tr!("System status")).size(15.0).strong());
                     ui.add_space(4.0);

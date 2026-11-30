@@ -56,11 +56,23 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("Actions", "Azioni"),
     ("Active since:", "Attivo dal:"),
     (
+        "Add \"Computer Management\" to the taskbar menu?",
+        "Aggiungere \"Gestione computer\" al menu della barra delle applicazioni?",
+    ),
+    (
+        "Add WinPan to the applications menu?",
+        "Aggiungere WinPan al menu delle applicazioni?",
+    ),
+    (
         "Add members from the group's Properties afterwards.",
         "Poi aggiungi i membri dalle Proprietà del gruppo.",
     ),
     ("Add to group:", "Aggiungi al gruppo:"),
     ("Add user:", "Aggiungi utente:"),
+    (
+        "Added to the right-click menu of the applications button.",
+        "Aggiunto al menu del clic destro sul pulsante delle applicazioni.",
+    ),
     (
         "Adds your account to the \"systemd-journal\" group.",
         "Aggiunge il tuo account al gruppo \"systemd-journal\".",
@@ -289,6 +301,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ),
     ("Display adapters", "Schede video"),
     ("Display name:", "Nome visualizzato:"),
+    ("Don't ask again", "Non chiederlo più"),
     ("Driver", "Driver"),
     ("Driver (kernel module):", "Driver (modulo kernel):"),
     ("Driver provider:", "Fornitore driver:"),
@@ -414,6 +427,10 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("Internal (PS/2, I2C)", "Interni (PS/2, I2C)"),
     ("Invalid lsblk output: {}", "Output di lsblk non valido: {}"),
     (
+        "It appears with a right-click on the applications button of the taskbar, as with Win+X on Windows.",
+        "Compare con il clic destro sul pulsante delle applicazioni nella barra, come con Win+X su Windows.",
+    ),
+    (
         "Kernel and driver messages",
         "Messaggi del kernel e dei driver",
     ),
@@ -494,6 +511,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ),
     ("No shared folders", "Nessuna cartella condivisa"),
     ("None", "Nessuno"),
+    ("Not now", "Non ora"),
     ("Number of events: {}", "Numero di eventi: {}"),
     (
         "On Linux, drivers are part of the kernel and are updated together with the system: there is usually no need to install them by hand as on Windows.",
@@ -654,6 +672,14 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("Sign-in:", "Accesso:"),
     ("Simple", "Semplice"),
     (
+        "So you can open it like any other app, and with a right-click on the applications button of the taskbar, as with Win+X on Windows.",
+        "Così lo apri come ogni altra app, e anche con il clic destro sul pulsante delle applicazioni nella barra, come con Win+X su Windows.",
+    ),
+    (
+        "So you can open it like any other app, without looking for the file you downloaded.",
+        "Così lo apri come ogni altra app, senza cercare il file che hai scaricato.",
+    ),
+    (
         "Sound, video and game controllers",
         "Controller audio, video e giochi",
     ),
@@ -753,6 +779,10 @@ pub const CATALOG: &[(&str, &str)] = &[
     (
         "The service no longer exists or is not installed.",
         "Il servizio non esiste più o non è installato.",
+    ),
+    (
+        "The taskbar menu could not be changed.",
+        "Non è stato possibile modificare il menu della barra.",
     ),
     (
         "The user is signed in right now: sign them out first.",
@@ -1008,6 +1038,8 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("⏹  Stop", "⏹  Arresta"),
     ("▶  Run now", "▶  Esegui ora"),
     ("▶  Start", "▶  Avvia"),
+    ("♥  Support WinPan on Ko-fi", "♥  Sostieni WinPan su Ko-fi"),
+    ("♥ Support me on Ko-fi", "♥ Sostienimi su Ko-fi"),
     ("⚙  Account settings…", "⚙  Impostazioni account…"),
     ("✔  Enable", "✔  Abilita"),
     ("✔  Enable account", "✔  Attiva account"),
@@ -1027,6 +1059,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("📋  View history", "📋  Visualizza cronologia"),
     ("📋 Copy command", "📋 Copia comando"),
     ("📝  Properties", "📝  Proprietà"),
+    ("📥  Add", "📥  Aggiungi"),
     (
         "📥  Add to the applications menu",
         "📥  Aggiungi al menu delle applicazioni",

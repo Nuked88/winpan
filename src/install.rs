@@ -175,6 +175,25 @@ pub fn uninstall(system: bool) -> Result<String, String> {
     Ok(tr!("WinPan was removed.").into())
 }
 
+/// Adds the taskbar shortcut for an installed WinPan (for example from a .deb or .rpm,
+/// which cannot change the desktop settings of each user).
+pub fn add_taskbar_shortcut() -> bool {
+    let program = [
+        places(false).ok().map(|p| p.bin),
+        Some("/usr/local/bin/winpan".into()),
+    ]
+    .into_iter()
+    .flatten()
+    .chain([PathBuf::from("/usr/bin/winpan")])
+    .find(|p| p.exists());
+    program.is_some_and(|p| crate::menus::add_shortcut(&p))
+}
+
+/// What WinPan could still add to the desktop: (applications menu, taskbar menu).
+pub fn missing() -> (bool, bool) {
+    (!installed(), crate::menus::has_shortcut() == Some(false))
+}
+
 /// Whether WinPan is already in the applications menu (for this user or for everyone).
 pub fn installed() -> bool {
     [false, true]

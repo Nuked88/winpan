@@ -2,6 +2,8 @@
 
 **English** · [Italiano](README.it.md)
 
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/C0C0AJECJ)
+
 People coming from Windows look for **Computer Management** (`compmgmt.msc`) first: devices,
 services, event logs, disks, users. Linux has all of that information, but spread across `lspci`,
 `systemctl`, `journalctl`, `lsblk` and several different apps. WinPan brings it together in **one
@@ -136,26 +138,46 @@ Text uses the system font.
 
 ## Installation
 
-### Ready-made executable
+### Download
 
-The [Releases](https://github.com/Nuked88/winpan/releases) page has `winpan-x86_64-linux`: a
-single file, with nothing else to install. It runs on **every distribution with glibc 2.28 or
-newer**, that is roughly from 2018 on: Ubuntu 20.04+, Debian 10+, Linux Mint 20+, Fedora 29+,
-RHEL/Alma/Rocky 8+, openSUSE Leap 15.3+, Arch and derivatives, Pop!_OS, Zorin, elementary…
+The [Releases](https://github.com/Nuked88/winpan/releases/latest) page has WinPan in several
+formats, for 64-bit PCs (x86_64) and ARM (aarch64, e.g. Raspberry Pi 4/5). All of them run on
+**every distribution with glibc 2.28 or newer**, that is roughly from 2018 on: Ubuntu 20.04+,
+Debian 10+, Linux Mint 20+, Fedora 29+, RHEL/Alma/Rocky 8+, openSUSE Leap 15.3+, Arch and
+derivatives, Pop!_OS, Zorin, elementary…
+
+| You use | Download | How |
+|---|---|---|
+| Ubuntu, Debian, Mint, Pop!_OS, Zorin, elementary | `winpan_…_amd64.deb` | Double-click it: the software center installs it |
+| Fedora, openSUSE, RHEL, Alma, Rocky | `winpan-….x86_64.rpm` | Double-click it: the software center installs it |
+| Any distribution, nothing to install | `WinPan-…-x86_64.AppImage` | Allow executing it (right-click → Properties), then double-click |
+| Any distribution, single file | `winpan-…-x86_64-linux` | `chmod +x` it, then run it with `--install` (see below) |
+
+The first time it starts from an AppImage or a single file, WinPan offers to add itself to the
+applications menu with one click, no terminal needed.
+
+From a terminal, `--install` does the same:
 
 ```bash
-chmod +x winpan-x86_64-linux
-./winpan-x86_64-linux --install
+chmod +x winpan-*-x86_64-linux
+./winpan-*-x86_64-linux --install
 ```
 
-`--install` copies WinPan to `~/.local/bin`, adds **Computer Management** to the applications
-menu (with its icon) and, with Dash to Panel on GNOME, to the right-click menu of the
-applications button, next to *Event logs* and *Disk Management* (like the Win+X menu on Windows). Add `--system` to install it for every user (it asks for the administrator
+`--install` copies WinPan to `~/.local/bin` and adds **Computer Management** to the applications
+menu with its icon. Add `--system` to install it for every user (it asks for the administrator
 password); `--uninstall` removes everything again. Without options the program simply starts,
 and *File → Add to the applications menu* does the same as `--install`.
 
 Graphics libraries (OpenGL, X11, Wayland) are loaded at startup from the ones already on the
 system, so no extra package is needed.
+
+### Right-click menu of the taskbar (Dash to Panel)
+
+On Windows, right-clicking the Start button (Win+X) opens a menu with *Computer Management*,
+*Event Viewer*, *Disk Management*… GNOME with the **Dash to Panel** extension has the same kind
+of menu on its applications button. When WinPan is installed (with `--install`, the first-start
+offer or the *File* menu) it adds **Computer Management** to that menu, right under
+*Disk Management*. `--uninstall` takes it away again and leaves your other entries alone.
 
 ### Build from source
 
@@ -176,6 +198,9 @@ cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.28
 ```
 
 To have it in the applications menu as "Computer Management": `./target/release/winpan --install`.
+To build every release package (`.deb`, `.rpm`, AppImage, tarball) see
+`packaging/build-packages.sh` and `.github/workflows/release.yml`: pushing a `v*` tag that
+matches the version in `Cargo.toml` builds them and publishes the release.
 
 Runtime requirements: systemd, `journalctl`, `lsblk` (util-linux), a polkit agent (already part of
 GNOME, KDE, Cinnamon, XFCE…) and `pkexec` for account changes. It works on both X11 and Wayland.
@@ -257,3 +282,12 @@ src/
 - Live Event Viewer (`journalctl -f`) and export
 - Disk Management: SMART and health status (still read only)
 - More languages
+
+## License and support
+
+WinPan is free software under the [GNU GPL v3 or later](LICENSE): you can use, study, share and
+change it, and versions you distribute must stay free under the same license, with credit to
+the original author.
+
+If WinPan is useful to you, you can support its development on
+[Ko-fi](https://ko-fi.com/C0C0AJECJ) ♥

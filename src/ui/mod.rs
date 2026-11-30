@@ -44,6 +44,7 @@ const IC_RED: Color32 = Color32::from_rgb(220, 80, 70);
 const IC_YELLOW: Color32 = Color32::from_rgb(225, 175, 30);
 
 const ROW_H: f32 = 24.0;
+const KOFI: &str = "https://ko-fi.com/C0C0AJECJ";
 
 /// How often the device list is re-read while Device Manager is open.
 const DEV_AUTOSCAN: Duration = Duration::from_secs(2);
@@ -384,6 +385,10 @@ pub struct WinPanApp {
     journal_pending: bool,
     /// WinPan is in the applications menu already.
     installed: bool,
+    /// Startup check of what is missing from the desktop: (menu entry, taskbar entry).
+    offer_task: Task<(bool, bool)>,
+    offer: Option<(bool, bool)>,
+    offer_dismissed: bool,
     users_show_system: bool,
 
     shares: Option<Shares>,
@@ -519,6 +524,9 @@ impl WinPanApp {
             acct_task: Task::default(),
             journal_pending: false,
             installed: crate::install::installed() || crate::demo::enabled(),
+            offer_task: Task::default(),
+            offer: None,
+            offer_dismissed: on("install_offer_dismissed", false) || crate::demo::enabled(),
             users_show_system: on("users_system", false),
             shares: None,
             share_selected: None,
@@ -530,6 +538,9 @@ impl WinPanApp {
         app.reload_services(ctx);
         app.reload_error_count(ctx);
         app.journal_full_access = events::has_full_access();
+        if !app.offer_dismissed {
+            app.offer_task = Task::spawn(ctx, || Ok(crate::install::missing()));
+        }
         app
     }
 
@@ -633,6 +644,9 @@ impl WinPanApp {
                 }
                 Err(e) => self.services_error = Some(e),
             }
+        }
+        if let Some(Ok(m)) = self.offer_task.poll() {
+            self.offer = (m.0 || m.1).then_some(m);
         }
         if let Some(r) = self.acct_task.poll() {
             match r {
@@ -1084,6 +1098,10 @@ impl WinPanApp {
                     self.show_about = true;
                     ui.close();
                 }
+                if ui.button(tr!("♥  Support WinPan on Ko-fi")).clicked() {
+                    let _ = open_with_desktop(KOFI);
+                    ui.close();
+                }
             });
         });
         if let Some(c) = run {
@@ -1373,6 +1391,7 @@ impl eframe::App for WinPanApp {
         storage.set_string("disk_map", flag(self.disk_show_map));
         storage.set_string("disk_list", flag(self.disk_show_list));
         storage.set_string("users_system", flag(self.users_show_system));
+        storage.set_string("install_offer_dismissed", flag(self.offer_dismissed));
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -1519,6 +1538,11 @@ impl eframe::App for WinPanApp {
                     });
                     ui.add_space(6.0);
                     ui.label(tr!("Windows-style Computer Management for Linux."));
+                    ui.horizontal(|ui| {
+                        ui.hyperlink_to("GitHub", "https://github.com/Nuked88/winpan");
+                        ui.label("·");
+                        ui.hyperlink_to(tr!("♥ Support me on Ko-fi"), KOFI);
+                    });
                     ui.label(
                         RichText::new(
                             tr!("Devices: sysfs · Services and tasks: systemd · Events: journald · Disks: lsblk (read only) · Performance: /proc"),

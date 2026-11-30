@@ -141,6 +141,12 @@ pub fn add_shortcut(program: &Path) -> bool {
     g.set(TITLES, &titles) && g.set(COMMANDS, &cmds)
 }
 
+/// `None` without a supported menu, otherwise whether WinPan is in it.
+pub fn has_shortcut() -> Option<bool> {
+    let g = dash_to_panel()?;
+    Some(g.get(COMMANDS)?.iter().any(|c| is_ours(c)))
+}
+
 /// Removes what `add_shortcut` added.
 pub fn remove_shortcut() {
     let Some(g) = dash_to_panel() else {
