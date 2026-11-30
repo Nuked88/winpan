@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
 
 jobs:
@@ -18,3 +19,33 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: cargo build --release
+
+  # Portable binary: linked against glibc 2.28, so it runs on distributions from 2018 on.
+  portable:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: pip install ziglang==0.13.0 && cargo install cargo-zigbuild --locked
+      - run: cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.28
+      - name: Check the glibc requirement
+        run: |
+          BIN=target/x86_64-unknown-linux-gnu/release/winpan
+          MAX=$(objdump -T "$BIN" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
+          echo "Requires $MAX"
+          [ "$(printf '%s\nGLIBC_2.28\n' "$MAX" | sort -V | tail -1)" = "GLIBC_2.28" ]
+          strip "$BIN" && cp "$BIN" winpan-x86_64-linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winpan-x86_64-linux
+          path: winpan-x86_64-linux
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "WinPan $GITHUB_REF_NAME" --notes "Eseguibile per Linux x86_64 (glibc 2.28 o più recente)."
+          gh release upload "$GITHUB_REF_NAME" winpan-x86_64-linux --clobber

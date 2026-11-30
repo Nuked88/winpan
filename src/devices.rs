@@ -85,6 +85,8 @@ pub struct Device {
     pub problem: Option<String>,
     /// Extra properties for the "Dettagli" tab.
     pub details: Vec<(String, String)>,
+    /// How it is connected ("Bus USB", "Bus PCI", ...) for the "per connessione" view.
+    pub bus: String,
 }
 
 impl Device {
@@ -97,7 +99,13 @@ impl Device {
             driver: None,
             problem: None,
             details: Vec::new(),
+            bus: "Sistema".into(),
         }
+    }
+
+    /// Identity used to spot devices that appeared or disappeared between two scans.
+    pub fn key(&self) -> String {
+        format!("{:?}|{}|{}", self.category, self.location, self.name)
     }
 
     pub fn status_text(&self) -> String {
@@ -134,26 +142,36 @@ fn file_name(p: &Path) -> String {
 }
 
 pub fn scan() -> Vec<Device> {
-    let pci_db = IdDb::load(&[
-        "/usr/share/hwdata/pci.ids",
-        "/usr/share/misc/pci.ids",
-        "/usr/share/pci.ids",
-    ]);
-    let usb_db = IdDb::load(&[
-        "/usr/share/hwdata/usb.ids",
-        "/usr/share/misc/usb.ids",
-        "/var/lib/usbutils/usb.ids",
-    ]);
+    // The id databases are big: parse them once, scans happen every few seconds.
+    static PCI: std::sync::OnceLock<IdDb> = std::sync::OnceLock::new();
+    static USB: std::sync::OnceLock<IdDb> = std::sync::OnceLock::new();
+    let pci_db = PCI.get_or_init(|| {
+        IdDb::load(&[
+            "/usr/share/hwdata/pci.ids",
+            "/usr/share/misc/pci.ids",
+            "/usr/share/pci.ids",
+        ])
+    });
+    let usb_db = USB.get_or_init(|| {
+        IdDb::load(&[
+            "/usr/share/hwdata/usb.ids",
+            "/usr/share/misc/usb.ids",
+            "/var/lib/usbutils/usb.ids",
+        ])
+    });
 
     let mut out = Vec::new();
     scan_computer(&mut out);
     scan_cpus(&mut out);
-    scan_pci(&pci_db, &mut out);
-    scan_usb(&usb_db, &mut out);
+    scan_pci(pci_db, &mut out);
+    scan_usb(usb_db, &mut out);
     scan_input(&mut out);
     scan_block(&mut out);
     scan_monitors(&mut out);
     scan_batteries(&mut out);
+    if crate::demo::enabled() {
+        out.extend(crate::demo::hotplug_device());
+    }
     out.sort_by(|a, b| {
         a.category
             .label()
@@ -169,6 +187,7 @@ fn scan_computer(out: &mut Vec<Device>) {
     let product = read_attr(format!("{dmi}/product_name"));
     let arch = std::env::consts::ARCH;
     let mut d = Device::new(Category::Computer, format!("PC basato su {arch}"));
+    d.bus = "Sistema (scheda madre)".into();
     d.manufacturer = vendor;
     if let Some(p) = product {
         d.details.push(("Modello".into(), p));
@@ -212,6 +231,7 @@ fn scan_cpus(out: &mut Vec<Device>) {
             .or_else(|| field("Model"))
             .unwrap_or_else(|| "Processore".into());
         let mut d = Device::new(Category::Processors, name);
+        d.bus = "Processore (CPU)".into();
         d.manufacturer = field("vendor_id").unwrap_or_default();
         d.location = format!("CPU {i}");
         if let Some(mhz) = field("cpu MHz") {
@@ -256,6 +276,7 @@ fn scan_pci(db: &IdDb, out: &mut Vec<Device>) {
             .or_else(|| read_attr(dev.join("label")))
             .unwrap_or_else(|| format!("Dispositivo PCI {vendor:04x}:{device:04x}"));
         let mut d = Device::new(category, name);
+        d.bus = "Bus PCI".into();
         d.manufacturer = vname.unwrap_or_else(|| format!("Produttore {vendor:04x}"));
         let addr = file_name(&dev);
         d.location = format!("Bus PCI {addr}");
@@ -344,6 +365,7 @@ fn scan_usb(db: &IdDb, out: &mut Vec<Device>) {
                 .unwrap_or_else(|| format!("Dispositivo USB {vendor:04x}:{product:04x}"))
         };
         let mut d = Device::new(category, name);
+        d.bus = "Bus USB".into();
         d.manufacturer = read_attr(dev.join("manufacturer"))
             .or_else(|| db.vendor(vendor).map(str::to_string))
             .unwrap_or_default();
@@ -397,6 +419,7 @@ fn scan_input(out: &mut Vec<Device>) {
             Category::HumanInterface
         };
         let mut d = Device::new(category, name);
+        d.bus = input_bus(&dev);
         d.location = read_attr(dev.join("phys")).unwrap_or_else(|| id.clone());
         d.driver = driver_of(&dev.join("device"));
         d.details.push(("Nodo input".into(), id));
@@ -422,6 +445,7 @@ fn scan_block(out: &mut Vec<Device>) {
         let model = read_attr(dev.join("device/model")).unwrap_or_else(|| id.clone());
         let name = format!("{} {}", vendor, model).trim().to_string();
         let mut d = Device::new(Category::DiskDrives, name);
+        d.bus = block_bus(&dev);
         d.manufacturer = vendor;
         d.location = format!("/dev/{id}");
         d.driver = driver_of(&dev.join("device")).or_else(|| driver_of(&dev.join("device/device")));
@@ -485,6 +509,7 @@ fn scan_monitors(out: &mut Vec<Device>) {
         let edid = fs::read(dev.join("edid")).unwrap_or_default();
         let name = edid_name(&edid).unwrap_or_else(|| "Monitor PnP generico".into());
         let mut d = Device::new(Category::Monitors, name);
+        d.bus = "Uscite video".into();
         d.location = format!("Connettore {connector}");
         d.driver = Some("drm".into());
         if let Some(m) = read_attr(dev.join("modes"))
@@ -510,6 +535,7 @@ fn scan_batteries(out: &mut Vec<Device>) {
             _ => continue,
         };
         let mut d = Device::new(cat, name);
+        d.bus = "Alimentazione".into();
         d.manufacturer = read_attr(dev.join("manufacturer")).unwrap_or_default();
         d.location = id;
         if let Some(c) = read_attr(dev.join("capacity")) {
@@ -519,5 +545,35 @@ fn scan_batteries(out: &mut Vec<Device>) {
             d.details.push(("Stato".into(), s));
         }
         out.push(d);
+    }
+}
+
+fn input_bus(dev: &Path) -> String {
+    let phys = read_attr(dev.join("phys")).unwrap_or_default();
+    if phys.contains("usb") {
+        "Bus USB".into()
+    } else if phys.contains("bluetooth")
+        || read_attr(dev.join("id/bustype")).as_deref() == Some("0005")
+    {
+        "Bluetooth".into()
+    } else if phys.contains("i2c") || phys.contains("serio") || phys.starts_with("isa") {
+        "Interni (PS/2, I2C)".into()
+    } else {
+        "Virtuali e pulsanti di sistema".into()
+    }
+}
+
+fn block_bus(dev: &Path) -> String {
+    let target = fs::canonicalize(dev)
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    if target.contains("/usb") {
+        "Bus USB".into()
+    } else if target.contains("/nvme") {
+        "Bus PCI (NVMe)".into()
+    } else if target.contains("/virtio") {
+        "Virtuali e pulsanti di sistema".into()
+    } else {
+        "SATA / SCSI".into()
     }
 }

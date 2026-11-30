@@ -15,27 +15,77 @@ errori nelle ultime 24 ore. Ogni riquadro porta dritto al punto giusto.
 
 ## Cosa c'è
 
+L'albero a sinistra ha le stesse voci e lo stesso ordine di Windows:
+
+```
+Gestione computer (locale)
+├─ Utilità di sistema
+│  ├─ Utilità di pianificazione
+│  ├─ Visualizzatore eventi
+│  ├─ Cartelle condivise
+│  ├─ Utenti e gruppi locali  (Utenti, Gruppi)
+│  ├─ Prestazioni
+│  └─ Gestione dispositivi
+├─ Archiviazione
+│  └─ Gestione disco
+└─ Servizi e applicazioni
+   └─ Servizi
+```
+
 | Windows | WinPan | Da dove arrivano i dati |
 |---|---|---|
-| Gestione dispositivi | Categorie come su Windows (Schede video, Schede di rete, Controller USB, Processori, Unità disco, Monitor, Batterie, …), con il **triangolo giallo** sui dispositivi senza driver e la finestra *Proprietà* (Generale / Driver / Dettagli) | `sysfs` (gli stessi dati di udev), `pci.ids` / `usb.ids`, EDID dei monitor |
-| Servizi | Elenco con *Nome, Descrizione, Stato, Tipo di avvio*, vista "estesa" con la descrizione a sinistra, **Avvia / Arresta / Riavvia / Avvio automatico / Disabilita**, *Proprietà* con la scheda *Dipendenze*, menu contestuale, ricerca e ordinamento per colonna | systemd via **D-Bus**; le modifiche passano da `systemctl` e **polkit** chiede la password quando serve |
-| Visualizzatore eventi | Registri *Sistema*, *Avvio corrente*, *Kernel*, *Applicazioni (utente)*; livelli **Critico / Errore / Avviso / Informazioni / Dettagli**, filtro per periodo, per servizio e per testo, pannello dettagli in basso | journald (`journalctl -o json`) |
-| Gestione disco | Tabella volumi (*Layout, Tipo, File system, Stato, Capacità, Spazio disponibile, % libero*) e mappa grafica dei dischi con lo spazio **Non allocato** | `lsblk --json` |
+| Utilità di pianificazione | Le attività che il sistema esegue da solo: **timer di systemd** (di sistema e tuoi) e **cron**, con *Attivazione* scritta in italiano ("Ogni giorno alle 06:00"), prossima e ultima esecuzione, pannello dettagli, **Esegui ora / Abilita / Disabilita** e cronologia negli eventi | `systemctl show` sui timer, `/etc/crontab`, `/etc/cron.d`, `crontab -l` |
+| Visualizzatore eventi | Registri *Sistema*, *Avvio corrente*, *Kernel*, *Applicazioni (utente)*; livelli **Critico / Errore / Avviso / Informazioni / Dettagli**, filtro per periodo, per servizio e per testo, riquadro di anteprima (disattivabile) e *Proprietà evento* con doppio clic | journald (`journalctl -o json`) |
+| Cartelle condivise | Cartelle condivise in rete: nome, percorso, tipo (rete Windows/SMB, stampanti, NFS), accesso; *Apri cartella* e *Copia percorso di rete* (`\\pc\cartella`) | `smb.conf`, `net usershare`, `/etc/exports` |
+| Utenti e gruppi locali | Utenti (nome completo, *Amministratore* / *Utente standard*, gruppi) e Gruppi con la spiegazione di cosa permettono (`sudo`, `docker`, `lpadmin`…). **Sola lettura**: le modifiche si fanno dalle impostazioni del desktop, che WinPan apre con un clic | `/etc/passwd`, `/etc/group` |
+| Prestazioni | Grafici in tempo reale di **CPU, memoria, disco e rete** (ultimi 60 secondi), uso per core e processi che consumano di più. *Sospendi* con Spazio | `/proc` |
+| Gestione dispositivi | Categorie come su Windows, **triangolo giallo** sui dispositivi senza driver, *Proprietà* (Generale / Driver / Dettagli), vista *per tipo* o *per connessione*. **Rileva da solo le modifiche hardware** (vedi sotto) | `sysfs` (gli stessi dati di udev), `pci.ids` / `usb.ids`, EDID dei monitor |
+| Gestione disco | Tabella volumi (*Layout, Tipo, File system, Stato, Capacità, Disponibile, % libero*) e mappa grafica dei dischi con lo spazio **Non allocato**; *Apri nel file manager* | `lsblk --json` |
+| Servizi | *Nome, Descrizione, Stato, Tipo di avvio*, vista "estesa", **Avvia / Arresta / Riavvia / Avvio automatico / Disabilita**, *Proprietà* con *Dipendenze*, ricerca e ordinamento | systemd via **D-Bus**; le modifiche passano da `systemctl` e **polkit** chiede la password quando serve |
 
 **Gestione disco è in sola lettura.** WinPan non formatta, non partiziona e non monta niente:
-nel codice semplicemente non esistono quelle funzioni.
+nel codice semplicemente non esistono quelle funzioni. Lo stesso vale per utenti e gruppi.
 
-Da *Servizi* si passa al *Visualizzatore eventi* già filtrato su quel servizio (azione
-*Visualizza eventi*), come quando su Windows si cerca perché un servizio non parte.
+Da *Servizi* e da *Utilità di pianificazione* si passa al *Visualizzatore eventi* già filtrato su
+quel servizio, come quando su Windows si cerca perché qualcosa non parte.
 
-| Dispositivi | Servizi |
+### Rilevamento delle modifiche hardware
+
+Su Windows, in Gestione dispositivi, si preme "Rileva modifiche hardware" per vedere se una
+chiavetta o un mouse appena collegato viene visto. WinPan lo fa da solo ogni 2 secondi mentre la
+pagina è aperta: quando un dispositivo compare o sparisce **la vista scorre fino a lui, la riga
+lampeggia due volte** e resta il segno *Nuovo* (o la riga barrata *Rimosso*) per 30 secondi; la
+barra di stato dice cosa è cambiato. Se un dispositivo cambia mentre sei su un'altra pagina, il
+lampeggio parte quando torni. Si può spegnere sia dalla barra degli strumenti (✨ *Evidenzia le
+modifiche*, ⏱ *Rilevamento automatico*) sia dal riquadro **Azioni** o da **Visualizza**.
+
+### Barra degli strumenti e menu per ogni pagina
+
+Come nelle console di Windows, la barra degli strumenti e i menu **Azione** e **Visualizza**
+cambiano con la pagina: in Servizi ci sono ▶ ⏹ 🔄, negli Eventi i filtri e il riquadro di
+anteprima, in Gestione disco le viste elenco/mappa, e così via. Il riquadro **Azioni** a destra
+mostra le stesse voci, con quelle dell'elemento selezionato in una sezione a parte.
+
+### Colonne a misura del contenuto
+
+Le colonne delle tabelle si dimensionano su quello che contengono: il nome del servizio si vede
+per intero (fino a un limite ragionevole), *Stato* e *Tipo di avvio* prendono solo lo spazio del
+loro valore più lungo, e la colonna meno importante (*Descrizione*, *Messaggio*, *Stato* del
+volume, *Percorso*…) si allarga e si stringe con la finestra. Se la finestra è stretta cedono
+prima le colonne secondarie. Le colonne restano ridimensionabili a mano trascinando il bordo.
+
+| Gestione dispositivi | Servizi |
 |---|---|
 | ![Gestione dispositivi](docs/screenshots/dispositivi_chiaro.png) | ![Servizi](docs/screenshots/servizi_scuro.png) |
 | **Visualizzatore eventi** | **Gestione disco (sola lettura)** |
 | ![Visualizzatore eventi](docs/screenshots/eventi_scuro.png) | ![Gestione disco](docs/screenshots/dischi_chiaro.png) |
+| **Utilità di pianificazione** | **Prestazioni** |
+| ![Utilità di pianificazione](docs/screenshots/pianificazione_chiaro.png) | ![Prestazioni](docs/screenshots/prestazioni_scuro.png) |
+| **Utenti** | **Cartelle condivise** |
+| ![Utenti](docs/screenshots/utenti_scuro.png) | ![Cartelle condivise](docs/screenshots/condivise_chiaro.png) |
 
-> Gli screenshot di Servizi, Eventi e Dischi sono in modalità dimostrativa (vedi sotto), perché
-> sono stati fatti in un container senza systemd. Gestione dispositivi mostra hardware reale.
+> Gli screenshot sono in modalità dimostrativa (vedi sotto), perché sono stati fatti in un
+> container senza systemd. Gestione dispositivi e Prestazioni mostrano dati reali.
 
 ## Tema chiaro e scuro
 
@@ -52,10 +102,29 @@ ricordata. Il testo usa il font di sistema.
 | Alt+← / Alt+→ | Indietro / Avanti |
 | ↑ / ↓ | Sposta la selezione in Servizi ed Eventi |
 | Invio | Apre le Proprietà |
+| Doppio clic | Apre le Proprietà (servizi, dispositivi, eventi, utenti, gruppi) |
+| Spazio | Sospende/riprende i grafici in Prestazioni |
 | Ctrl + / Ctrl − / Ctrl 0 | Ingrandisci / riduci / dimensione normale |
 | Clic destro | Menu contestuale (Avvia, Arresta, Proprietà…) |
 
 ## Installazione
+
+### Eseguibile pronto
+
+Nella pagina [Releases](https://github.com/Nuked88/winpan/releases) c'è `winpan-x86_64-linux`:
+un solo file, senza dipendenze da installare. Funziona su **tutte le distribuzioni con glibc 2.28
+o più recente**, cioè più o meno dal 2018 in poi: Ubuntu 20.04+, Debian 10+, Linux Mint 20+,
+Fedora 29+, RHEL/Alma/Rocky 8+, openSUSE Leap 15.3+, Arch e derivate, Pop!_OS, Zorin, elementary…
+
+```bash
+chmod +x winpan-x86_64-linux
+./winpan-x86_64-linux
+```
+
+Le librerie grafiche (OpenGL, X11, Wayland) vengono caricate all'avvio da quelle già presenti nel
+sistema, quindi non serve nessun pacchetto in più.
+
+### Compilare da sorgente
 
 Serve Rust (https://rustup.rs). Poi:
 
@@ -64,6 +133,13 @@ git clone https://github.com/Nuked88/winpan
 cd winpan
 cargo build --release
 ./target/release/winpan
+```
+
+Per un eseguibile compatibile con le distro più vecchie come quello delle release:
+
+```bash
+cargo install cargo-zigbuild   # serve anche zig (pip install ziglang)
+cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.28
 ```
 
 Per averla nel menu delle applicazioni come "Gestione computer":
@@ -76,6 +152,15 @@ install -Dm644 assets/winpan.svg ~/.local/share/icons/hicolor/scalable/apps/winp
 
 Requisiti a runtime: systemd, `journalctl`, `lsblk` (util-linux), un agente polkit (già presente
 in GNOME, KDE, Cinnamon, XFCE…). Funziona sia su X11 sia su Wayland. Non servono librerie GTK o Qt.
+
+### Barra del titolo
+
+WinPan usa la barra del titolo del desktop, con i suoi pulsanti, il tema e il **doppio clic per
+ingrandire/ripristinare**. Su GNOME (e Ubuntu, Pop!_OS, Zorin, elementary, Budgie) le app Wayland
+che non usano GTK non ricevono la barra del tema, quindi lì WinPan si avvia tramite XWayland e
+ottiene la barra vera di GNOME. Su KDE, Cinnamon, XFCE, MATE e su X11 la barra è sempre quella del
+desktop. Per forzare Wayland nativo: `WINPAN_WAYLAND=1 winpan` (in quel caso, dove il compositor
+non disegna la barra, WinPan ne usa una in stile Adwaita, anch'essa con il doppio clic).
 
 ### Leggere i registri di sistema
 
@@ -95,7 +180,8 @@ desktop (polkit). Se nessuna finestra risponde, WinPan riprova con `pkexec`. Gli
 
 `winpan --demo` (o `WINPAN_DEMO=1`) mostra servizi, eventi e dischi di esempio e non esegue
 nessuna azione. Utile per provarla o per fare screenshot su macchine senza systemd.
-`WINPAN_START=devices|services|events|disks` apre direttamente una sezione,
+`WINPAN_START=devices|services|events|disks|sched|users|groups|shares|perf` apre direttamente
+una sezione,
 `WINPAN_THEME=light|dark` forza il tema.
 
 ## Perché egui
@@ -119,21 +205,28 @@ da sé il tema chiaro o scuro e il font di sistema, e usa una palette ispirata a
 
 ```
 src/
-  main.rs       avvio finestra
-  app.rs        interfaccia: albero, pagine, riquadro Azioni, finestre Proprietà
-  devices.rs    Gestione dispositivi (sysfs)
-  services.rs   Servizi (systemd via D-Bus, azioni via systemctl + polkit)
-  events.rs     Visualizzatore eventi (journald)
-  disks.rs      Gestione disco, sola lettura (lsblk)
-  overview.rs   dati della pagina iniziale
-  theme.rs      palette chiara/scura, font di sistema, rilevamento del tema del desktop, icona
-  demo.rs       dati di esempio per --demo
+  main.rs         avvio finestra (e scelta X11/Wayland per la barra del titolo)
+  ui/             interfaccia
+    mod.rs        finestra: albero, menu, barra strumenti, riquadro Azioni
+    acts.rs       comandi di ogni pagina (barra strumenti, menu e Azioni usano la stessa lista)
+    widgets.rs    componenti comuni, misura delle colonne, grafici
+    page_*.rs     una pagina per sezione
+  devices.rs      Gestione dispositivi (sysfs)
+  services.rs     Servizi (systemd via D-Bus, azioni via systemctl + polkit)
+  events.rs       Visualizzatore eventi (journald)
+  disks.rs        Gestione disco, sola lettura (lsblk)
+  sched.rs        Utilità di pianificazione (timer systemd, cron)
+  users.rs        Utenti e gruppi locali, sola lettura
+  shares.rs       Cartelle condivise (Samba, NFS)
+  perf.rs         Prestazioni (/proc, campionato ogni secondo)
+  overview.rs     dati della pagina iniziale
+  theme.rs        palette chiara/scura, font di sistema, tema del desktop, icona
+  demo.rs         dati di esempio per --demo
 ```
 
 ## Idee per le prossime versioni
 
-- Utilità di pianificazione (timer systemd e cron), come *Utilità di pianificazione* di Windows
-- Cartelle condivise (Samba) e Utenti e gruppi locali
+- Cartelle condivise: sessioni e file aperti
 - Visualizzatore eventi in tempo reale (`journalctl -f`) ed esportazione
 - Gestione disco: SMART e stato di salute (sempre in lettura)
 - Traduzione inglese

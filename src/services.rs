@@ -193,11 +193,21 @@ impl Action {
 }
 
 pub fn perform(action: Action, unit: &str) -> Result<(), String> {
+    perform_as(action, unit, false)
+}
+
+/// Like [`perform`]; `user` targets the user's own systemd instance (`systemctl --user`).
+pub fn perform_as(action: Action, unit: &str, user: bool) -> Result<(), String> {
     if crate::demo::enabled() {
         return Err(format!(
             "Modalità dimostrativa: \"{} {unit}\" non è stato eseguito.",
             action.label()
         ));
+    }
+    if user {
+        return run("systemctl", &["--user", action.verb(), "--", unit])
+            .map(|_| ())
+            .map_err(|e| friendly_error(&e));
     }
     match run("systemctl", &[action.verb(), "--", unit]) {
         Ok(_) => Ok(()),

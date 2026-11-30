@@ -316,3 +316,151 @@ pub const LSBLK: &str = r#"{"blockdevices":[
    {"name":"sdb1","path":"/dev/sdb1","type":"part","size":31913934848,"fstype":"exfat","label":"CHIAVETTA","uuid":"1234-ABCD","mountpoints":["/media/manuel/CHIAVETTA"],"fsused":4000000000,"fsavail":27900000000,"parttypename":"HPFS/NTFS/exFAT"}
   ]}
 ]}"#;
+
+pub fn jobs() -> Vec<crate::sched::Job> {
+    use crate::sched::{Job, Kind};
+    let t = |name: &str, desc: &str, trig: &str, next: &str, last: &str, act: &str, en: bool| Job {
+        kind: Kind::Timer,
+        name: name.into(),
+        description: desc.into(),
+        trigger: trig.into(),
+        next: next.into(),
+        last: last.into(),
+        action: act.into(),
+        enabled: en,
+        source: format!("/usr/lib/systemd/system/{name}"),
+        user: "root".into(),
+    };
+    let mut v = vec![
+        t(
+            "apt-daily.timer",
+            "Daily apt download activities",
+            "Ogni giorno alle 06:00",
+            "mar 2026-12-01 06:12:01 CET",
+            "lun 2026-11-30 06:40:12 CET",
+            "apt-daily.service",
+            true,
+        ),
+        t(
+            "apt-daily-upgrade.timer",
+            "Daily apt upgrade and clean activities",
+            "Ogni giorno alle 06:00",
+            "mar 2026-12-01 06:31:40 CET",
+            "lun 2026-11-30 06:51:03 CET",
+            "apt-daily-upgrade.service",
+            true,
+        ),
+        t(
+            "fstrim.timer",
+            "Discard unused blocks once a week",
+            "Ogni settimana (lunedì)",
+            "lun 2026-12-07 00:46:38 CET",
+            "lun 2026-11-30 01:02:11 CET",
+            "fstrim.service",
+            true,
+        ),
+        t(
+            "logrotate.timer",
+            "Daily rotation of log files",
+            "Ogni giorno a mezzanotte",
+            "mar 2026-12-01 00:00:00 CET",
+            "lun 2026-11-30 00:00:04 CET",
+            "logrotate.service",
+            true,
+        ),
+        t(
+            "man-db.timer",
+            "Daily man-db regeneration",
+            "Ogni giorno a mezzanotte",
+            "mar 2026-12-01 00:10:15 CET",
+            "lun 2026-11-30 00:05:47 CET",
+            "man-db.service",
+            true,
+        ),
+        t(
+            "systemd-tmpfiles-clean.timer",
+            "Daily Cleanup of Temporary Directories",
+            "15min dopo l'avvio; Ogni 1d",
+            "mar 2026-12-01 09:27:44 CET",
+            "lun 2026-11-30 09:27:44 CET",
+            "systemd-tmpfiles-clean.service",
+            true,
+        ),
+        t(
+            "e2scrub_all.timer",
+            "Periodic ext4 Online Metadata Check",
+            "Calendario: Sun *-*-* 03:10:00",
+            "—",
+            "—",
+            "e2scrub_all.service",
+            false,
+        ),
+    ];
+    v.push(Job {
+        kind: Kind::UserTimer,
+        user: "manuel".into(),
+        source: "~/.config/systemd/user/backup-foto.timer".into(),
+        ..t(
+            "backup-foto.timer",
+            "Backup delle foto sul disco Dati",
+            "Ogni giorno alle 21:30",
+            "lun 2026-11-30 21:30:00 CET",
+            "dom 2026-11-29 21:30:02 CET",
+            "backup-foto.service",
+            true,
+        )
+    });
+    v.extend(crate::sched::parse_crontab(
+        "# m h dom mon dow command\n*/15 * * * * /home/manuel/bin/sync-note.sh\n@reboot /home/manuel/bin/avvio.sh\n",
+        false,
+        "crontab -l",
+        "manuel",
+    ));
+    v
+}
+
+pub fn shares() -> crate::shares::Shares {
+    let mut shares = crate::shares::parse_smb_conf(
+        "[global]\nworkgroup = WORKGROUP\n[Musica]\npath = /home/manuel/Musica\ncomment = Musica di casa\nread only = no\nguest ok = yes\n[Documenti]\npath = /media/manuel/Dati/Documenti\ncomment = Documenti condivisi\nread only = yes\n[printers]\npath = /var/spool/samba\ncomment = Tutte le stampanti\n",
+        "/etc/samba/smb.conf",
+    );
+    shares.extend(crate::shares::parse_exports(
+        "/srv/backup 192.168.1.0/24(rw,sync,no_subtree_check)\n",
+    ));
+    crate::shares::Shares {
+        shares,
+        samba_installed: true,
+        notes: vec![],
+    }
+}
+
+pub fn accounts() -> crate::users::Accounts {
+    crate::users::parse(
+        "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nsyslog:x:104:110::/home/syslog:/usr/sbin/nologin\nmessagebus:x:102:105::/nonexistent:/usr/sbin/nologin\ngdm:x:120:125:Gnome Display Manager:/var/lib/gdm3:/bin/false\nmanuel:x:1000:1000:Manuel,,,:/home/manuel:/bin/bash\ngiulia:x:1001:1001:Giulia:/home/giulia:/bin/bash\nospite:x:1002:1002:Ospite:/home/ospite:/bin/bash\n",
+        "root:x:0:\nadm:x:4:syslog,manuel\ncdrom:x:24:manuel\nsudo:x:27:manuel\ndip:x:30:manuel\nplugdev:x:46:manuel,giulia\nlpadmin:x:122:manuel\nsambashare:x:130:manuel\nsystemd-journal:x:999:\ndocker:x:998:manuel\nmanuel:x:1000:\ngiulia:x:1001:\nospite:x:1002:\n",
+        &(1000, 60000),
+    )
+}
+
+/// A USB stick that is "plugged in" for 10 seconds every 20, to show change highlighting.
+pub fn hotplug_device() -> Option<crate::devices::Device> {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    if std::env::var("WINPAN_DEMO_HOTPLUG").is_ok_and(|v| v == "0") || (secs / 10) % 2 == 0 {
+        return None;
+    }
+    let mut d = crate::devices::Device {
+        category: crate::devices::Category::DiskDrives,
+        name: "SanDisk Ultra USB 3.0".into(),
+        manufacturer: "SanDisk".into(),
+        location: "Porta 2-1 (bus 2, dispositivo 3)".into(),
+        driver: Some("usb-storage".into()),
+        problem: None,
+        details: vec![("ID hardware".into(), "USB\\VID_0781&PID_5581".into())],
+        bus: "Bus USB".into(),
+    };
+    d.details.push(("Capacità".into(), "28,64 GB".into()));
+    Some(d)
+}
