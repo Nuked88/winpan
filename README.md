@@ -149,8 +149,8 @@ chmod +x winpan-x86_64-linux
 ```
 
 `--install` copies WinPan to `~/.local/bin`, adds **Computer Management** to the applications
-menu (with its icon) and, where the desktop has one, to the right-click menu of the
-applications button. Add `--system` to install it for every user (it asks for the administrator
+menu (with its icon) and, with Dash to Panel on GNOME, to the right-click menu of the
+applications button, next to *Event logs* and *Disk Management* (like the Win+X menu on Windows). Add `--system` to install it for every user (it asks for the administrator
 password); `--uninstall` removes everything again. Without options the program simply starts,
 and *File → Add to the applications menu* does the same as `--install`.
 

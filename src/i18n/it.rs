@@ -83,6 +83,10 @@ pub const CATALOG: &[(&str, &str)] = &[
         "Tutti i campi (dettagli tecnici)",
     ),
     (
+        "Also added to the right-click menu of the applications button.",
+        "Aggiunto anche al menu del clic destro sul pulsante delle applicazioni.",
+    ),
+    (
         "Also delete the home folder {} and all the files in it",
         "Elimina anche la cartella home {} e tutti i file che contiene",
     ),

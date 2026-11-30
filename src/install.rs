@@ -98,7 +98,15 @@ pub fn install(system: bool) -> Result<String, String> {
             .status()
             .map_err(|e| tr!("Cannot run {}: {}", "pkexec", e))?;
         return if out.success() {
-            Ok(tr!("WinPan was installed for all users.").into())
+            // The taskbar menu belongs to this user's desktop, not to root's.
+            let mut msg = tr!("WinPan was installed for all users.").to_string();
+            if crate::menus::add_shortcut(&places(true)?.bin) {
+                msg.push('\n');
+                msg.push_str(tr!(
+                    "Also added to the right-click menu of the applications button."
+                ));
+            }
+            Ok(msg)
         } else {
             Err(
                 tr!("Authorization denied or cancelled: the administrator password is required.")
@@ -123,12 +131,19 @@ pub fn install(system: bool) -> Result<String, String> {
     write(&p.desktop, desktop_entry(&p.bin).as_bytes())?;
     write(&p.icon, ICON.as_bytes())?;
     refresh_caches(&p);
-    crate::menus::add_shortcut(&p.desktop);
-    Ok(tr!(
+    let mut msg = tr!(
         "WinPan is installed: look for \"{}\" in the applications menu.\nProgram: {}",
         crate::i18n::t("Computer Management"),
         p.bin.display()
-    ))
+    );
+    // Not as root: the taskbar menu belongs to the desktop of the person installing.
+    if crate::users::current_uid() != Some(0) && crate::menus::add_shortcut(&p.bin) {
+        msg.push('\n');
+        msg.push_str(tr!(
+            "Also added to the right-click menu of the applications button."
+        ));
+    }
+    Ok(msg)
 }
 
 pub fn uninstall(system: bool) -> Result<String, String> {
@@ -140,6 +155,7 @@ pub fn uninstall(system: bool) -> Result<String, String> {
             .status()
             .is_ok_and(|s| s.success());
         return if ok {
+            crate::menus::remove_shortcut();
             Ok(tr!("WinPan was removed.").into())
         } else {
             Err(
@@ -149,7 +165,9 @@ pub fn uninstall(system: bool) -> Result<String, String> {
         };
     }
     let p = places(system)?;
-    crate::menus::remove_shortcut();
+    if crate::users::current_uid() != Some(0) {
+        crate::menus::remove_shortcut();
+    }
     for f in [&p.desktop, &p.icon, &p.bin] {
         let _ = fs::remove_file(f);
     }

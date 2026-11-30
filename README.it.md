@@ -120,8 +120,9 @@ chmod +x winpan-x86_64-linux
 ```
 
 `--install` copia WinPan in `~/.local/bin`, aggiunge **Gestione computer** al menu delle
-applicazioni (con la sua icona) e, dove il desktop lo prevede, al menu del clic destro sul
-pulsante delle applicazioni. Con `--system` lo installa per tutti gli utenti (chiede la password
+applicazioni (con la sua icona) e, con Dash to Panel su GNOME, al menu del clic destro sul
+pulsante delle applicazioni, accanto a *Registro degli eventi* e *Gestione disco* (come il menu
+Win+X di Windows). Con `--system` lo installa per tutti gli utenti (chiede la password
 di amministratore); `--uninstall` toglie tutto. Senza opzioni il programma si avvia e basta, e
 *File → Aggiungi al menu delle applicazioni* fa la stessa cosa di `--install`.
 
