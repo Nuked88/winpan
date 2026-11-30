@@ -228,6 +228,41 @@ fn install_system_font(ctx: &egui::Context) {
 
 /// Asks the desktop whether it prefers dark mode.
 /// Order: XDG settings portal (GNOME, KDE, Cinnamon, …), gsettings, KDE config, GTK_THEME.
+/// Watches the desktop color scheme from a background thread. The window is redrawn only
+/// when the scheme actually changes, so an idle window never repaints (some drivers show a
+/// visible flash on every repaint, especially through XWayland).
+pub struct SchemeWatch(std::sync::Arc<std::sync::atomic::AtomicU8>);
+
+impl SchemeWatch {
+    pub fn start(ctx: egui::Context) -> Self {
+        use std::sync::atomic::Ordering;
+        let v = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+        let w = v.clone();
+        std::thread::spawn(move || {
+            loop {
+                // A failed or undecided check keeps the last known scheme.
+                if let Some(dark) = detect_system_dark() {
+                    let code = if dark { 1 } else { 2 };
+                    if w.swap(code, Ordering::Relaxed) != code {
+                        ctx.request_repaint();
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            }
+        });
+        Self(v)
+    }
+
+    /// `Some(true)` for dark, `None` until the first answer.
+    pub fn dark(&self) -> Option<bool> {
+        match self.0.load(std::sync::atomic::Ordering::Relaxed) {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        }
+    }
+}
+
 pub fn detect_system_dark() -> Option<bool> {
     if let Some(v) = portal_color_scheme() {
         return Some(v);

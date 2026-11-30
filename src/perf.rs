@@ -1,8 +1,9 @@
-//! "Prestazioni": live CPU, memory, disk and network usage from /proc,
+//! "Performance": live CPU, memory, disk and network usage from /proc,
 //! sampled once a second by a background thread.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -45,13 +46,16 @@ fn push(q: &mut VecDeque<f32>, v: f32) {
 pub struct Sampler {
     pub state: Arc<Mutex<Snapshot>>,
     pub paused: Arc<Mutex<bool>>,
+    /// The Performance page is on screen: only then a new sample redraws the window.
+    pub visible: Arc<AtomicBool>,
 }
 
 impl Sampler {
     pub fn start(ctx: egui::Context) -> Self {
         let state = Arc::new(Mutex::new(Snapshot::default()));
         let paused = Arc::new(Mutex::new(false));
-        let (s, p) = (state.clone(), paused.clone());
+        let visible = Arc::new(AtomicBool::new(true));
+        let (s, p, v) = (state.clone(), paused.clone(), visible.clone());
         std::thread::spawn(move || {
             let mut prev = Raw::read();
             loop {
@@ -60,12 +64,18 @@ impl Sampler {
                 if !*p.lock().unwrap() {
                     let mut snap = s.lock().unwrap();
                     update(&mut snap, &prev, &now, 1.0);
-                    ctx.request_repaint();
+                    if v.load(Ordering::Relaxed) {
+                        ctx.request_repaint();
+                    }
                 }
                 prev = now;
             }
         });
-        Sampler { state, paused }
+        Sampler {
+            state,
+            paused,
+            visible,
+        }
     }
 
     pub fn snapshot(&self) -> Snapshot {

@@ -196,6 +196,10 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("Connector {}", "Connettore {}"),
     ("Console tree", "Albero della console"),
     ("Copied to the clipboard: {}", "Copiato negli appunti: {}"),
+    (
+        "Copies WinPan to ~/.local/bin and adds \"Computer Management\" to the applications menu.",
+        "Copia WinPan in ~/.local/bin e aggiunge \"Gestione computer\" al menu delle applicazioni.",
+    ),
     ("Copy details", "Copia dettagli"),
     ("Copy network path", "Copia percorso di rete"),
     (
@@ -243,6 +247,10 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("Device type:", "Tipo dispositivo:"),
     ("Devices by connection", "Dispositivi per connessione"),
     ("Devices by type", "Dispositivi per tipo"),
+    (
+        "Devices, services, events, disks and accounts, Windows-style",
+        "Dispositivi, servizi, eventi, dischi e account in stile Windows",
+    ),
     (
         "Devices: sysfs · Services and tasks: systemd · Events: journald · Disks: lsblk (read only) · Performance: /proc",
         "Dispositivi: sysfs · Servizi e attività: systemd · Eventi: journald · Dischi: lsblk (sola lettura) · Prestazioni: /proc",
@@ -365,6 +373,7 @@ pub const CATALOG: &[(&str, &str)] = &[
         "Gruppi e permessi che concedono",
     ),
     ("HDD (spinning disk)", "HDD (disco rotante)"),
+    ("HOME is not set.", "HOME non è impostata."),
     ("Hardware IDs", "ID hardware"),
     (
         "Hardware changes will be highlighted",
@@ -391,6 +400,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ),
     ("Information", "Informazioni"),
     ("Input node", "Nodo input"),
+    ("Install", "Installazione"),
     (
         "Installed hardware and drivers in use",
         "Hardware installato e driver in uso",
@@ -859,6 +869,15 @@ pub const CATALOG: &[(&str, &str)] = &[
         "Why isn't it working? (events)",
         "Perché non funziona? (eventi)",
     ),
+    (
+        "WinPan is installed: look for \"{}\" in the applications menu.\nProgram: {}",
+        "WinPan è installato: cerca \"{}\" nel menu delle applicazioni.\nProgramma: {}",
+    ),
+    (
+        "WinPan was installed for all users.",
+        "WinPan è stato installato per tutti gli utenti.",
+    ),
+    ("WinPan was removed.", "WinPan è stato rimosso."),
     ("Windows network (SMB)", "Rete Windows (SMB)"),
     (
         "Windows-style Computer Management for Linux.",
@@ -1004,6 +1023,10 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("📋  View history", "📋  Visualizza cronologia"),
     ("📋 Copy command", "📋 Copia comando"),
     ("📝  Properties", "📝  Proprietà"),
+    (
+        "📥  Add to the applications menu",
+        "📥  Aggiungi al menu delle applicazioni",
+    ),
     ("🔄  Restart", "🔄  Riavvia"),
     (
         "🔌 New device detected: {}",

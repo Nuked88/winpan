@@ -145,8 +145,14 @@ RHEL/Alma/Rocky 8+, openSUSE Leap 15.3+, Arch and derivatives, Pop!_OS, Zorin, e
 
 ```bash
 chmod +x winpan-x86_64-linux
-./winpan-x86_64-linux
+./winpan-x86_64-linux --install
 ```
+
+`--install` copies WinPan to `~/.local/bin`, adds **Computer Management** to the applications
+menu (with its icon) and, where the desktop has one, to the right-click menu of the
+applications button. Add `--system` to install it for every user (it asks for the administrator
+password); `--uninstall` removes everything again. Without options the program simply starts,
+and *File → Add to the applications menu* does the same as `--install`.
 
 Graphics libraries (OpenGL, X11, Wayland) are loaded at startup from the ones already on the
 system, so no extra package is needed.
@@ -169,13 +175,7 @@ cargo install cargo-zigbuild   # also needs zig (pip install ziglang)
 cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.28
 ```
 
-To have it in the application menu as "Computer Management":
-
-```bash
-install -Dm755 target/release/winpan ~/.local/bin/winpan
-install -Dm644 assets/winpan.desktop ~/.local/share/applications/winpan.desktop
-install -Dm644 assets/winpan.svg ~/.local/share/icons/hicolor/scalable/apps/winpan.svg
-```
+To have it in the applications menu as "Computer Management": `./target/release/winpan --install`.
 
 Runtime requirements: systemd, `journalctl`, `lsblk` (util-linux), a polkit agent (already part of
 GNOME, KDE, Cinnamon, XFCE…) and `pkexec` for account changes. It works on both X11 and Wayland.
@@ -183,12 +183,12 @@ No GTK or Qt libraries are needed.
 
 ### Title bar
 
-WinPan uses the desktop's own title bar, with its buttons, its theme and **double-click to
-maximize/restore**. On GNOME (and Ubuntu, Pop!_OS, Zorin, elementary, Budgie) Wayland apps that do
-not use GTK do not get the themed title bar, so there WinPan starts through XWayland and gets the
-real GNOME bar. On KDE, Cinnamon, XFCE, MATE and on X11 the bar is always the desktop's. To force
-native Wayland: `WINPAN_WAYLAND=1 winpan` (where the compositor does not draw a title bar, WinPan
-then uses an Adwaita-style one, also with double-click).
+The title bar reads "WinPan - Computer Management" and supports **double-click to
+maximize/restore**. On KDE, Cinnamon, XFCE, MATE and on X11 it is the desktop's own bar. On
+GNOME (and Ubuntu, Pop!_OS, Zorin, elementary, Budgie), which does not draw title bars for
+Wayland apps that do not use GTK, WinPan draws an Adwaita-style one. `WINPAN_X11=1 winpan` runs
+it through XWayland to get GNOME's own bar instead, but with some graphics drivers (NVIDIA in
+particular) XWayland windows flicker now and then, which is why it is not the default.
 
 ### Reading the system logs
 

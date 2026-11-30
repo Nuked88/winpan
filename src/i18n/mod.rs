@@ -60,6 +60,14 @@ pub fn current() -> Lang {
     }
 }
 
+/// `t` in a given language instead of the current one.
+pub fn t_in(lang: Lang, key: &'static str) -> &'static str {
+    match lang.catalog().and_then(|c| c.get(key)) {
+        Some(v) => v,
+        None => key.split('|').next().unwrap_or(key),
+    }
+}
+
 /// Uses the decimal separator of the current language ("1.5" stays "1.5" in English,
 /// becomes "1,5" in Italian).
 pub fn decimals(s: String) -> String {
@@ -161,6 +169,14 @@ mod tests {
         {
             let src = std::fs::read_to_string(f).unwrap();
             for (i, _) in src.match_indices("tr!(") {
+                // Not the end of another macro name, like include_str!(.
+                if src[..i]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_alphanumeric() || c == '_')
+                {
+                    continue;
+                }
                 let rest = src[i + 4..].trim_start();
                 let Some(body) = rest.strip_prefix('"') else {
                     continue;

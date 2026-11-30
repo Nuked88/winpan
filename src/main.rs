@@ -7,6 +7,8 @@ mod demo;
 mod devices;
 mod disks;
 mod events;
+mod install;
+mod menus;
 mod overview;
 mod perf;
 mod sched;
@@ -17,35 +19,22 @@ mod ui;
 mod users;
 mod util;
 
-/// GNOME (and a few others) do not draw title bars for Wayland apps that don't use GTK/Qt,
-/// so a plain Wayland window gets a minimal fallback bar without the theme and without
-/// double-click to maximize. Running through XWayland there gives the real desktop title bar.
-/// `WINPAN_WAYLAND=1` keeps native Wayland anyway.
+/// Native Wayland by default. On GNOME this gives a built-in Adwaita-style title bar (with
+/// double-click to maximize) instead of the desktop's own, but running through XWayland
+/// makes the window flicker with some graphics drivers. `WINPAN_X11=1` uses XWayland anyway.
 fn prefer_x11() -> bool {
     let env = |k: &str| std::env::var(k).unwrap_or_default();
-    if env("WINPAN_WAYLAND") == "1"
-        || env("WAYLAND_DISPLAY").is_empty()
-        || env("DISPLAY").is_empty()
-    {
-        return false;
-    }
-    let desktop = format!(
-        "{}:{}",
-        env("XDG_CURRENT_DESKTOP"),
-        env("XDG_SESSION_DESKTOP")
-    )
-    .to_lowercase();
-    [
-        "gnome", "ubuntu", "unity", "pantheon", "budgie", "cosmic", "zorin", "pop",
-    ]
-    .iter()
-    .any(|d| desktop.contains(d))
+    env("WINPAN_X11") == "1" && !env("DISPLAY").is_empty()
 }
 
 fn main() -> eframe::Result {
+    i18n::set(i18n::detect());
+    if install::handle_args() {
+        return Ok(());
+    }
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(tr!("Computer Management"))
+            .with_title(ui::window_title())
             .with_app_id("winpan")
             .with_inner_size([1240.0, 780.0])
             .with_min_inner_size([820.0, 520.0])
@@ -59,7 +48,7 @@ fn main() -> eframe::Result {
         }));
     }
     eframe::run_native(
-        tr!("Computer Management"),
+        "WinPan",
         options,
         Box::new(|cc| Ok(Box::new(ui::WinPanApp::new(cc)))),
     )

@@ -116,8 +116,14 @@ RHEL/Alma/Rocky 8+, openSUSE Leap 15.3+, Arch…).
 
 ```bash
 chmod +x winpan-x86_64-linux
-./winpan-x86_64-linux
+./winpan-x86_64-linux --install
 ```
+
+`--install` copia WinPan in `~/.local/bin`, aggiunge **Gestione computer** al menu delle
+applicazioni (con la sua icona) e, dove il desktop lo prevede, al menu del clic destro sul
+pulsante delle applicazioni. Con `--system` lo installa per tutti gli utenti (chiede la password
+di amministratore); `--uninstall` toglie tutto. Senza opzioni il programma si avvia e basta, e
+*File → Aggiungi al menu delle applicazioni* fa la stessa cosa di `--install`.
 
 Compilazione da sorgente, requisiti, barra del titolo, modalità dimostrativa e struttura del
 codice sono descritti nel [README in inglese](README.md#installation).

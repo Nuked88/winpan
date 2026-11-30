@@ -210,6 +210,69 @@ enum DevGroup {
     ByConnection,
 }
 
+/// Scans the hardware every 2 seconds in a background thread while automatic detection is
+/// on and Device Manager is open, and wakes the window only when something changed.
+struct DevWatch {
+    active: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Fingerprint of the list on screen.
+    shown: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    rx: std::sync::mpsc::Receiver<Vec<Device>>,
+}
+
+fn fingerprint(devices: &[Device]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for d in devices {
+        d.key().hash(&mut h);
+        d.problem.hash(&mut h);
+        d.driver.hash(&mut h);
+    }
+    h.finish()
+}
+
+impl DevWatch {
+    fn start(ctx: egui::Context) -> Self {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        let active = std::sync::Arc::new(AtomicBool::new(false));
+        let shown = std::sync::Arc::new(AtomicU64::new(0));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (a, s) = (active.clone(), shown.clone());
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(DEV_AUTOSCAN);
+                if !a.load(Ordering::Relaxed) {
+                    continue;
+                }
+                let new = devices::scan();
+                let f = fingerprint(&new);
+                if f != s.load(Ordering::Relaxed) {
+                    s.store(f, Ordering::Relaxed);
+                    if tx.send(new).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint();
+                }
+            }
+        });
+        Self { active, shown, rx }
+    }
+
+    fn set_active(&self, on: bool) {
+        self.active.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Records what is on screen, so the watcher compares new scans with it.
+    fn shown(&self, devices: &[Device]) {
+        self.shown
+            .store(fingerprint(devices), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The latest changed scan, if any.
+    fn poll(&self) -> Option<Vec<Device>> {
+        self.rx.try_iter().last()
+    }
+}
+
 /// A device that appeared or disappeared since the previous scan.
 struct DevChange {
     key: String,
@@ -229,6 +292,11 @@ struct SvcProps {
     tab: usize,
 }
 
+/// "WinPan - Computer Management", in the current language.
+pub fn window_title() -> String {
+    format!("WinPan - {}", tr!("Computer Management"))
+}
+
 pub struct WinPanApp {
     node: Node,
     back: Vec<Node>,
@@ -244,8 +312,9 @@ pub struct WinPanApp {
     /// Language picked in View → Language; `None` follows the desktop.
     lang_choice: Option<Lang>,
     system_dark: Option<bool>,
-    theme_task: Task<Option<bool>>,
-    theme_checked: Option<Instant>,
+    scheme: theme::SchemeWatch,
+    /// Background device scans for automatic detection (see `DevWatch`).
+    dev_watch: DevWatch,
 
     overview: Overview,
     errors_24h: Option<usize>,
@@ -260,7 +329,6 @@ pub struct WinPanApp {
     dev_group: DevGroup,
     dev_highlight: bool,
     dev_autoscan: bool,
-    dev_last_scan: Option<Instant>,
     dev_changes: Vec<DevChange>,
     dev_scroll_to: Option<String>,
 
@@ -314,6 +382,8 @@ pub struct WinPanApp {
     acct_task: Task<String>,
     /// The account change running is "let me see all events".
     journal_pending: bool,
+    /// WinPan is in the applications menu already.
+    installed: bool,
     users_show_system: bool,
 
     shares: Option<Shares>,
@@ -346,9 +416,8 @@ impl WinPanApp {
             _ => lang_choice.unwrap_or_else(i18n::detect),
         };
         i18n::set(lang);
-        cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Title(
-            tr!("Computer Management").into(),
-        ));
+        cc.egui_ctx
+            .send_viewport_cmd(egui::ViewportCommand::Title(window_title()));
 
         let mut expanded = HashSet::new();
         expanded.extend([
@@ -384,8 +453,8 @@ impl WinPanApp {
             theme_choice,
             lang_choice,
             system_dark: None,
-            theme_task: Task::default(),
-            theme_checked: None,
+            scheme: theme::SchemeWatch::start(ctx.clone()),
+            dev_watch: DevWatch::start(ctx.clone()),
             overview: Overview::load(),
             errors_24h: None,
             errors_task: Task::default(),
@@ -402,7 +471,6 @@ impl WinPanApp {
             },
             dev_highlight: on("dev_highlight", true),
             dev_autoscan: on("dev_autoscan", true),
-            dev_last_scan: None,
             dev_changes: vec![],
             dev_scroll_to: None,
             services: vec![],
@@ -450,6 +518,7 @@ impl WinPanApp {
             acct_dialog: None,
             acct_task: Task::default(),
             journal_pending: false,
+            installed: crate::install::installed() || crate::demo::enabled(),
             users_show_system: on("users_system", false),
             shares: None,
             share_selected: None,
@@ -479,29 +548,14 @@ impl WinPanApp {
         ctx.set_theme(pref);
     }
 
-    /// Re-reads the desktop color scheme every few seconds, so switching the
-    /// desktop to dark mode switches WinPan too, without restarting.
+    /// Follows the desktop color scheme, so switching the desktop to dark mode switches
+    /// WinPan too, without restarting. The watcher thread wakes the window only on a change.
     fn follow_system_theme(&mut self, ctx: &egui::Context) {
-        if let Some(r) = self.theme_task.poll() {
-            // A failed or undecided check keeps the last known scheme: switching to egui's
-            // own guess for a moment would flash the whole window.
-            let dark = r.ok().flatten();
-            if dark.is_some() && dark != self.system_dark {
-                self.system_dark = dark;
-                self.apply_theme(ctx);
-            }
+        let dark = self.scheme.dark();
+        if dark.is_some() && dark != self.system_dark {
+            self.system_dark = dark;
+            self.apply_theme(ctx);
         }
-        if self.theme_choice != ThemeChoice::System {
-            return;
-        }
-        let due = self
-            .theme_checked
-            .is_none_or(|t| t.elapsed() > Duration::from_secs(3));
-        if due && !self.theme_task.busy() {
-            self.theme_checked = Some(Instant::now());
-            self.theme_task = Task::spawn(ctx, || Ok(theme::detect_system_dark()));
-        }
-        ctx.request_repaint_after(Duration::from_secs(3));
     }
 
     /// Switches language. Everything on screen that came from the system was translated
@@ -509,9 +563,7 @@ impl WinPanApp {
     fn set_language(&mut self, ctx: &egui::Context, choice: Option<Lang>) {
         self.lang_choice = choice;
         i18n::set(choice.unwrap_or_else(i18n::detect));
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(
-            tr!("Computer Management").into(),
-        ));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(window_title()));
         self.status = tr!("Ready").into();
         self.overview = Overview::load();
         self.devices_loaded = false;
@@ -537,7 +589,6 @@ impl WinPanApp {
 
     fn set_theme_choice(&mut self, ctx: &egui::Context, c: ThemeChoice) {
         self.theme_choice = c;
-        self.theme_checked = None;
         self.apply_theme(ctx);
     }
 
@@ -552,9 +603,20 @@ impl WinPanApp {
     }
 
     fn poll_tasks(&mut self, ctx: &egui::Context) {
-        if let Some(r) = self.devices_task.poll() {
+        // Automatic detection: the watcher only sends a scan that differs from the list
+        // on screen, so nothing is redrawn while the hardware stays the same.
+        self.dev_watch
+            .set_active(self.node == Node::Devices && self.dev_autoscan && self.devices_loaded);
+        if let Some(perf) = &self.perf {
+            perf.visible.store(
+                self.node == Node::Perf,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+        let watched = self.dev_watch.poll();
+        if let Some(r) = self.devices_task.poll().or(watched.map(Ok)) {
             let new = r.unwrap_or_default();
-            self.dev_last_scan = Some(Instant::now());
+            self.dev_watch.shown(&new);
             if self.devices_loaded {
                 self.diff_devices(&new);
             }
@@ -726,16 +788,8 @@ impl WinPanApp {
 
     fn ensure_loaded(&mut self, ctx: &egui::Context) {
         match self.node {
-            Node::Devices if !self.devices_task.busy() => {
-                let due = self
-                    .dev_last_scan
-                    .is_none_or(|t| t.elapsed() >= DEV_AUTOSCAN);
-                if !self.devices_loaded || (self.dev_autoscan && due) {
-                    self.reload_devices(ctx);
-                }
-                if self.dev_autoscan {
-                    ctx.request_repaint_after(DEV_AUTOSCAN);
-                }
+            Node::Devices if !self.devices_loaded && !self.devices_task.busy() => {
+                self.reload_devices(ctx)
             }
             Node::Services if !self.services_loaded && !self.services_task.busy() => {
                 self.reload_services(ctx)
@@ -947,6 +1001,23 @@ impl WinPanApp {
         };
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button(tr!("File"), |ui| {
+                if !self.installed
+                    && ui
+                        .button(tr!("📥  Add to the applications menu"))
+                        .on_hover_text(tr!(
+                            "Copies WinPan to ~/.local/bin and adds \"Computer Management\" to the applications menu."
+                        ))
+                        .clicked()
+                {
+                    match crate::install::install(false) {
+                        Ok(m) => {
+                            self.installed = true;
+                            self.status = format!("✔ {}", m.lines().next().unwrap_or(""));
+                        }
+                        Err(e) => self.error_dialog = Some((tr!("Install").into(), e)),
+                    }
+                    ui.close();
+                }
                 if ui.button(tr!("Exit")).clicked() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
