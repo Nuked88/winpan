@@ -1,11 +1,19 @@
 name: Release
 
-# Push a tag like v0.2.0 (matching the version in Cargo.toml) to build every package and
-# publish them as a GitHub release. "Run workflow" builds the packages without publishing.
+# Two ways to publish a release with every package:
+# - push a tag like v0.2.0 (it must match the version in Cargo.toml);
+# - Actions > Release > "Run workflow" with "publish" ticked: the tag v<version from
+#   Cargo.toml> is created on the chosen commit.
+# "Run workflow" without "publish" only builds the packages (downloadable from the run).
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a release for the version in Cargo.toml"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -50,7 +58,7 @@ jobs:
 
   release:
     needs: package
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -65,6 +73,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sed "s/{VERSION}/${GITHUB_REF_NAME#v}/g" packaging/release-notes.md > notes.md
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
-            --title "WinPan $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists: bump the version in Cargo.toml first." >&2
+            exit 1
+          fi
+          sed "s/{VERSION}/$VERSION/g" packaging/release-notes.md > notes.md
+          # Creates the tag on this commit when it does not exist yet.
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" \
+            --title "WinPan $TAG" --notes-file notes.md --generate-notes
