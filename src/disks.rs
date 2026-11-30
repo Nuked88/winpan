@@ -1,4 +1,4 @@
-//! "Gestione disco" — READ ONLY. Data comes from `lsblk --json`.
+//! "Disk Management" — READ ONLY. Data comes from `lsblk --json`.
 //! Nothing in this module (or anywhere in WinPan) formats, partitions or mounts.
 
 use crate::util::run;
@@ -33,7 +33,7 @@ impl Volume {
     }
 
     pub fn status(&self) -> String {
-        let mut parts = vec!["Integro".to_string()];
+        let mut parts = vec![tr!("Healthy").to_string()];
         let pt = self.parttype.to_lowercase();
         if pt.contains("efi")
             || self
@@ -41,28 +41,28 @@ impl Volume {
                 .iter()
                 .any(|m| m == "/boot/efi" || m == "/efi")
         {
-            parts.push("Partizione di sistema EFI".into());
+            parts.push(tr!("EFI System Partition").into());
         }
         if self.mountpoints.iter().any(|m| m == "/") {
-            parts.push("Avvio (radice /)".into());
+            parts.push(tr!("Boot (root /)").into());
         }
         if self.fstype == "swap" || pt.contains("swap") {
-            parts.push("File di paging (swap)".into());
+            parts.push(tr!("Page file (swap)").into());
         }
         if pt.contains("microsoft reserved") {
-            parts.push("Partizione riservata Microsoft".into());
+            parts.push(tr!("Microsoft reserved partition").into());
         }
         if pt.contains("recovery") {
-            parts.push("Partizione di ripristino".into());
+            parts.push(tr!("Recovery partition").into());
         }
         if self.fstype == "crypto_LUKS" {
-            parts.push("Crittografato (LUKS)".into());
+            parts.push(tr!("Encrypted (LUKS)").into());
         }
         if parts.len() == 1 && self.mountpoints.is_empty() && self.fstype.is_empty() {
-            return "Integro (partizione primaria)".into();
+            return tr!("Healthy (primary partition)").into();
         }
         if parts.len() == 1 {
-            parts.push("Partizione primaria".into());
+            parts.push(tr!("Primary partition").into());
         }
         format!("{} ({})", parts[0], parts[1..].join(", "))
     }
@@ -112,9 +112,9 @@ impl Disk {
         if self.volume.name.starts_with("sr") {
             "CD-ROM"
         } else if self.removable {
-            "Rimovibile"
+            tr!("Removable")
         } else {
-            "Base"
+            tr!("Basic")
         }
     }
 }
@@ -192,8 +192,7 @@ pub fn scan() -> Result<Vec<Disk>, String> {
 
 /// Parses `lsblk --json --bytes` output.
 pub fn parse(out: &str) -> Result<Vec<Disk>, String> {
-    let json: Value =
-        serde_json::from_str(out).map_err(|e| format!("Output di lsblk non valido: {e}"))?;
+    let json: Value = serde_json::from_str(out).map_err(|e| tr!("Invalid lsblk output: {}", e))?;
     let mut disks = Vec::new();
     for dev in json
         .get("blockdevices")
@@ -254,7 +253,7 @@ mod tests {
         let d0 = &disks[0];
         assert_eq!(d0.volume.children.len(), 3);
         assert!(d0.volume.children[0].status().contains("EFI"));
-        assert!(d0.volume.children[1].status().contains("radice"));
+        assert!(d0.volume.children[1].status().contains("root /"));
         // 512 GB disk minus ~492 GB of partitions leaves an unallocated tail.
         assert!(matches!(d0.segments().last(), Some(Segment::Free(_))));
         assert!(disks[2].removable);

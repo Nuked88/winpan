@@ -6,20 +6,22 @@ impl WinPanApp {
     pub(super) fn page_disks(&mut self, ui: &mut Ui) {
         let p = pal(ui);
         let total: u64 = self.disks.iter().map(|d| d.volume.size).sum();
-        let sub = format!(
-            "{} dischi · {} in totale · sola lettura",
+        let sub = tr!(
+            "{} disks · {} total · read only",
             self.disks.len(),
             human_size(total)
         );
-        page_header(ui, "🖴", IC_PURPLE, "Gestione disco", &sub);
+        page_header(ui, "🖴", IC_PURPLE, tr!("Disk Management"), &sub);
         info_banner(
             ui,
             "🔒",
-            "Modalità sola lettura: WinPan mostra dischi e partizioni ma non formatta, partiziona né monta nulla.",
+            tr!(
+                "Read-only mode: WinPan shows disks and partitions but never formats, partitions or mounts anything."
+            ),
         );
         ui.add_space(6.0);
         if let Some(e) = &self.disks_error {
-            error_box(ui, "Impossibile leggere i dischi", e);
+            error_box(ui, tr!("Cannot read the disks"), e);
             return;
         }
         if !self.disks_loaded {
@@ -30,8 +32,8 @@ impl WinPanApp {
             let vols = disks::flat_volumes(&self.disks);
             let layout = |v: &Volume| match v.kind.as_str() {
                 "lvm" => "LVM",
-                "crypt" => "Crittografato",
-                _ => "Semplice",
+                "crypt" => tr!("Encrypted"),
+                _ => tr!("Simple"),
             };
             let fs: Vec<String> = vols.iter().map(|v| v.fs_display()).collect();
             let titles: Vec<String> = vols.iter().map(|v| v.title()).collect();
@@ -41,19 +43,43 @@ impl WinPanApp {
                 .map(|v| v.fsavail.map(human_size).unwrap_or_default())
                 .collect();
             [
-                col_width(ui, "Volume", titles.iter().map(String::as_str), 22.0, 280.0),
-                col_width(ui, "Layout", vols.iter().map(|v| layout(v)), 0.0, 160.0),
-                col_width(ui, "Tipo", ["Base"], 0.0, 100.0),
-                col_width(ui, "File system", fs.iter().map(String::as_str), 0.0, 180.0),
-                col_width(ui, "Capacità", cap.iter().map(String::as_str), 0.0, 140.0),
                 col_width(
                     ui,
-                    "Disponibile",
+                    tr!("Volume"),
+                    titles.iter().map(String::as_str),
+                    22.0,
+                    280.0,
+                ),
+                col_width(
+                    ui,
+                    tr!("Layout"),
+                    vols.iter().map(|v| layout(v)),
+                    0.0,
+                    160.0,
+                ),
+                col_width(ui, tr!("Type"), [tr!("Basic")], 0.0, 100.0),
+                col_width(
+                    ui,
+                    tr!("File system"),
+                    fs.iter().map(String::as_str),
+                    0.0,
+                    180.0,
+                ),
+                col_width(
+                    ui,
+                    tr!("Capacity"),
+                    cap.iter().map(String::as_str),
+                    0.0,
+                    140.0,
+                ),
+                col_width(
+                    ui,
+                    tr!("Free space"),
                     avail.iter().map(String::as_str),
                     0.0,
                     140.0,
                 ),
-                col_width(ui, "% libero", ["100 %"], 52.0, 160.0),
+                col_width(ui, tr!("% free"), ["100 %"], 52.0, 160.0),
             ]
         });
         let disks = std::mem::take(&mut self.disks);
@@ -75,9 +101,9 @@ impl WinPanApp {
                             ui.add_space(8.0);
                         }
                         ui.horizontal(|ui| {
-                            legend(ui, p.unallocated, "Non allocato");
-                            legend(ui, p.part_primary, "Partizione primaria");
-                            legend(ui, p.part_special, "Crittografata / LVM");
+                            legend(ui, p.unallocated, tr!("Unallocated"));
+                            legend(ui, p.part_primary, tr!("Primary partition"));
+                            legend(ui, p.part_special, tr!("Encrypted / LVM"));
                         });
                     });
             });
@@ -117,8 +143,7 @@ impl WinPanApp {
                     ],
                 );
                 let [w_vol, w_layout, w_type, w_fs, w_cap, w_avail, w_free] = widths;
-                TableBuilder::new(ui)
-                    .id_salt(widths_salt("disk", &widths))
+                sized_table(ui, "disk", &widths)
                     .striped(true)
                     .resizable(true)
                     .sense(Sense::click())
@@ -138,14 +163,14 @@ impl WinPanApp {
                     .column(Column::initial(w_free).at_least(60.0).clip(true))
                     .header(ROW_H, |mut h| {
                         for t in [
-                            "Volume",
-                            "Layout",
-                            "Tipo",
-                            "File system",
-                            "Stato",
-                            "Capacità",
-                            "Disponibile",
-                            "% libero",
+                            tr!("Volume"),
+                            tr!("Layout"),
+                            tr!("Type"),
+                            tr!("File system"),
+                            tr!("Status"),
+                            tr!("Capacity"),
+                            tr!("Free space"),
+                            tr!("% free"),
                         ] {
                             h.col(|ui| {
                                 ui.strong(t);
@@ -167,12 +192,12 @@ impl WinPanApp {
                             row.col(|ui| {
                                 ui.label(match v.kind.as_str() {
                                     "lvm" => "LVM",
-                                    "crypt" => "Crittografato",
-                                    _ => "Semplice",
+                                    "crypt" => tr!("Encrypted"),
+                                    _ => tr!("Simple"),
                                 });
                             });
                             row.col(|ui| {
-                                ui.label("Base");
+                                ui.label(tr!("Basic"));
                             });
                             row.col(|ui| {
                                 ui.label(v.fs_display());

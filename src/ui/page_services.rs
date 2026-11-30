@@ -32,16 +32,16 @@ impl WinPanApp {
         let p = pal(ui);
         let running = self.services.iter().filter(|s| s.is_running()).count();
         let failed = self.failed_services().len();
-        let mut sub = format!("{} servizi · {running} in esecuzione", self.services.len());
+        let mut sub = tr!("{} services · {} running", self.services.len(), running);
         if failed > 0 {
             sub.push_str(&format!(
                 " · {}",
-                plural(failed, "non riuscito", "non riusciti")
+                plural(failed, tr!("failed"), tr!("failed|plural"))
             ));
         }
-        page_header(ui, "⚙", IC_GREEN, "Servizi (locali)", &sub);
+        page_header(ui, "⚙", IC_GREEN, tr!("Services (Local)"), &sub);
         if let Some(e) = &self.services_error {
-            error_box(ui, "Impossibile leggere l'elenco dei servizi", e);
+            error_box(ui, tr!("Cannot read the list of services"), e);
             return;
         }
         if !self.services_loaded {
@@ -49,13 +49,13 @@ impl WinPanApp {
             return;
         }
         ui.horizontal(|ui| {
-            search_box(ui, &mut self.svc_filter, "Cerca servizio…", 240.0);
+            search_box(ui, &mut self.svc_filter, tr!("Search service…"), 240.0);
             if self.svc_action.busy() {
                 ui.spinner();
                 ui.label(
-                    RichText::new(
-                        "Operazione in corso… (potrebbe comparire la richiesta della password)",
-                    )
+                    RichText::new(tr!(
+                        "Operation in progress… (you may be asked for the password)"
+                    ))
                     .color(p.text_muted),
                 );
             }
@@ -69,21 +69,21 @@ impl WinPanApp {
             [
                 col_width(
                     ui,
-                    "Nome",
+                    tr!("Name"),
                     self.services.iter().map(|s| s.name.as_str()),
                     24.0,
                     320.0,
                 ),
                 col_width(
                     ui,
-                    "Stato",
+                    tr!("Status"),
                     self.services.iter().map(Service::status),
                     16.0,
                     200.0,
                 ),
                 col_width(
                     ui,
-                    "Tipo di avvio",
+                    tr!("Startup Type"),
                     self.services.iter().map(Service::startup),
                     0.0,
                     220.0,
@@ -147,10 +147,8 @@ impl WinPanApp {
                 .show(ui, |ui| match &selected {
                     None => {
                         ui.label(
-                            RichText::new(
-                                "Seleziona un servizio per visualizzarne la descrizione.",
-                            )
-                            .color(p.text_muted),
+                            RichText::new(tr!("Select a service to view its description."))
+                                .color(p.text_muted),
                         );
                     }
                     Some(s) => {
@@ -162,32 +160,31 @@ impl WinPanApp {
                         });
                         ui.add_space(6.0);
                         if s.is_running() {
-                            if ui.link("Arresta il servizio").clicked() {
+                            if ui.link(tr!("Stop the service")).clicked() {
                                 action = Some((Action::Stop, s.name.clone()));
                             }
-                            if ui.link("Riavvia il servizio").clicked() {
+                            if ui.link(tr!("Restart the service")).clicked() {
                                 action = Some((Action::Restart, s.name.clone()));
                             }
-                        } else if ui.link("Avvia il servizio").clicked() {
+                        } else if ui.link(tr!("Start the service")).clicked() {
                             action = Some((Action::Start, s.name.clone()));
                         }
                         if s.active_state == "failed"
-                            && ui.link("Perché non funziona? (eventi)").clicked()
+                            && ui.link(tr!("Why isn't it working? (events)")).clicked()
                         {
                             events = Some(s.name.clone());
                         }
                         ui.add_space(10.0);
-                        ui.label(RichText::new("Descrizione:").strong());
+                        ui.label(RichText::new(tr!("Description:")).strong());
                         ui.label(if s.description.is_empty() {
-                            "(nessuna descrizione)"
+                            tr!("(no description)")
                         } else {
                             &s.description
                         });
                         ui.add_space(8.0);
-                        ui.label(RichText::new(format!("Unità: {}", s.name)).color(p.text_muted));
+                        ui.label(RichText::new(tr!("Unit: {}", s.name)).color(p.text_muted));
                         ui.label(
-                            RichText::new(format!("Tipo di avvio: {}", s.startup()))
-                                .color(p.text_muted),
+                            RichText::new(tr!("Startup type: {}", s.startup())).color(p.text_muted),
                         );
                     }
                 });
@@ -202,8 +199,7 @@ impl WinPanApp {
         content_frame(ui).show(ui, |ui| {
             let widths = fit_widths(ui, widths, 120.0);
             let [w_name, w_status, w_startup] = widths;
-            let mut tb = TableBuilder::new(ui)
-                .id_salt(widths_salt("svc", &widths))
+            let mut tb = sized_table(ui, "svc", &widths)
                 .striped(true)
                 .resizable(true)
                 .sense(Sense::click())
@@ -222,10 +218,10 @@ impl WinPanApp {
             }
             tb.header(ROW_H, |mut h| {
                 for (col, title) in [
-                    (SvcSort::Name, "Nome"),
-                    (SvcSort::Description, "Descrizione"),
-                    (SvcSort::Status, "Stato"),
-                    (SvcSort::Startup, "Tipo di avvio"),
+                    (SvcSort::Name, tr!("Name")),
+                    (SvcSort::Description, tr!("Description")),
+                    (SvcSort::Status, tr!("Status")),
+                    (SvcSort::Startup, tr!("Startup Type")),
                 ] {
                     h.col(|ui| sort_header(ui, title, col, cur, &mut sort_click));
                 }
@@ -305,11 +301,11 @@ impl WinPanApp {
                             }
                         });
                         ui.separator();
-                        if ui.button("📋  Visualizza eventi").clicked() {
+                        if ui.button(tr!("📋  View events")).clicked() {
                             events = Some(s.name.clone());
                             ui.close();
                         }
-                        if ui.button("📝  Proprietà").clicked() {
+                        if ui.button(tr!("📝  Properties")).clicked() {
                             props = Some(s.name.clone());
                             ui.close();
                         }
@@ -352,7 +348,7 @@ impl WinPanApp {
             .cloned()
             .unwrap_or_default();
         let busy = self.svc_action.busy();
-        egui::Window::new(format!("Proprietà - {name}"))
+        egui::Window::new(tr!("Properties - {}", name))
             .id(egui::Id::unique("svc_props"))
             .default_pos([340.0, 90.0])
             .open(&mut open)
@@ -360,10 +356,10 @@ impl WinPanApp {
             .collapsible(false)
             .show(ctx, |ui| {
                 let pl = pal(ui);
-                tabs(ui, &mut p.tab, &["Generale", "Dipendenze"]);
+                tabs(ui, &mut p.tab, &[tr!("General"), tr!("Dependencies")]);
                 ui.add_space(6.0);
                 if let Some(e) = &p.error {
-                    error_box(ui, "Impossibile leggere le proprietà", e);
+                    error_box(ui, tr!("Cannot read the properties"), e);
                     return;
                 }
                 let Some(d) = &p.details else {
@@ -383,13 +379,13 @@ impl WinPanApp {
                         .num_columns(2)
                         .spacing([16.0, 7.0])
                         .show(ui, |ui| {
-                            ui.label(k("Nome servizio:"));
+                            ui.label(k(tr!("Service name:")));
                             ui.add(egui::Label::new(d.get("Id")).selectable(true));
                             ui.end_row();
-                            ui.label(k("Nome visualizzato:"));
+                            ui.label(k(tr!("Display name:")));
                             ui.label(d.get("Description"));
                             ui.end_row();
-                            ui.label(k("Percorso eseguibile:"));
+                            ui.label(k(tr!("Path to executable:")));
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(if exec.is_empty() { "—" } else { &exec })
@@ -399,21 +395,21 @@ impl WinPanApp {
                                 .wrap(),
                             );
                             ui.end_row();
-                            ui.label(k("File di configurazione:"));
+                            ui.label(k(tr!("Configuration file:")));
                             ui.add(
                                 egui::Label::new(RichText::new(d.get("FragmentPath")).monospace())
                                     .selectable(true),
                             );
                             ui.end_row();
-                            ui.label(k("Tipo di avvio:"));
+                            ui.label(k(tr!("Startup type:")));
                             ui.add_enabled_ui(!busy, |ui| {
                                 let enabled = d.get("UnitFileState") == "enabled";
                                 let mut choice = enabled;
                                 egui::ComboBox::from_id_salt("startup")
                                     .selected_text(services::startup_label(d.get("UnitFileState")))
                                     .show_ui(ui, |ui| {
-                                        ui.selectable_value(&mut choice, true, "Automatico");
-                                        ui.selectable_value(&mut choice, false, "Disabilitato");
+                                        ui.selectable_value(&mut choice, true, tr!("Automatic"));
+                                        ui.selectable_value(&mut choice, false, tr!("Disabled"));
                                     });
                                 if choice != enabled {
                                     action = Some(if choice {
@@ -431,7 +427,7 @@ impl WinPanApp {
                         .num_columns(2)
                         .spacing([16.0, 7.0])
                         .show(ui, |ui| {
-                            ui.label(k("Stato servizio:"));
+                            ui.label(k(tr!("Service status:")));
                             ui.horizontal(|ui| {
                                 status_dot(ui, &svc, pl);
                                 ui.strong(svc.status());
@@ -445,21 +441,21 @@ impl WinPanApp {
                             }
                             let since = d.get("ActiveEnterTimestamp");
                             if !since.is_empty() {
-                                ui.label(k("Attivo dal:"));
+                                ui.label(k(tr!("Active since:")));
                                 ui.label(since);
                                 ui.end_row();
                             }
                             if let Ok(mem) = d.get("MemoryCurrent").parse::<u64>()
                                 && mem < u64::MAX / 2
                             {
-                                ui.label(k("Memoria:"));
+                                ui.label(k(tr!("Memory:")));
                                 ui.label(human_size(mem));
                                 ui.end_row();
                             }
                             let user = d.get("User");
-                            ui.label(k("Account:"));
+                            ui.label(k(tr!("Account:")));
                             ui.label(if user.is_empty() {
-                                "root (Sistema locale)"
+                                tr!("root (Local System)")
                             } else {
                                 user
                             });
@@ -470,19 +466,19 @@ impl WinPanApp {
                         ui.horizontal(|ui| {
                             let running = svc.is_running();
                             if ui
-                                .add_enabled(!running, egui::Button::new("▶  Avvia"))
+                                .add_enabled(!running, egui::Button::new(tr!("▶  Start")))
                                 .clicked()
                             {
                                 action = Some(Action::Start);
                             }
                             if ui
-                                .add_enabled(running, egui::Button::new("⏹  Arresta"))
+                                .add_enabled(running, egui::Button::new(tr!("⏹  Stop")))
                                 .clicked()
                             {
                                 action = Some(Action::Stop);
                             }
                             if ui
-                                .add_enabled(running, egui::Button::new("🔄  Riavvia"))
+                                .add_enabled(running, egui::Button::new(tr!("🔄  Restart")))
                                 .clicked()
                             {
                                 action = Some(Action::Restart);
@@ -494,21 +490,23 @@ impl WinPanApp {
                     });
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new(
-                            "🔒 Le modifiche possono richiedere la password di amministratore.",
-                        )
-                        .small()
-                        .color(pl.text_muted),
+                        RichText::new(tr!("🔒 Changes may require the administrator password."))
+                            .small()
+                            .color(pl.text_muted),
                     );
                 } else {
                     let mut deps = d.list("Requires");
                     deps.extend(d.list("Wants"));
                     let mut rdeps = d.list("WantedBy");
                     rdeps.extend(d.list("RequiredBy"));
-                    ui.label("Questo servizio dipende dai seguenti componenti di sistema:");
+                    ui.label(tr!(
+                        "This service depends on the following system components:"
+                    ));
                     list_box(ui, "deps", &deps);
                     ui.add_space(8.0);
-                    ui.label("I seguenti componenti di sistema dipendono da questo servizio:");
+                    ui.label(tr!(
+                        "The following system components depend on this service:"
+                    ));
                     list_box(ui, "rdeps", &rdeps);
                 }
                 ui.add_space(8.0);

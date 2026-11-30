@@ -42,9 +42,9 @@ fn chart_card(
             ui.add_space(4.0);
             line_chart(ui, 110.0, series, max);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("60 secondi").small().color(p.text_muted));
+                ui.label(RichText::new(tr!("60 seconds")).small().color(p.text_muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new("ora").small().color(p.text_muted));
+                    ui.label(RichText::new(tr!("now")).small().color(p.text_muted));
                 });
             });
         });
@@ -61,18 +61,21 @@ impl WinPanApp {
         let s = sampler.snapshot();
         let paused = sampler.is_paused();
         let sub = if paused {
-            "Aggiornamento sospeso (Spazio per riprendere)".to_string()
+            tr!("Updating paused (Space to resume)").to_string()
         } else {
-            format!(
-                "Aggiornato ogni secondo · {} processi · carico medio {:.2} {:.2} {:.2}",
-                s.procs, s.load[0], s.load[1], s.load[2]
+            tr!(
+                "Updated every second · {} processes · load average {} {} {}",
+                s.procs,
+                format!("{:.2}", s.load[0]),
+                format!("{:.2}", s.load[1]),
+                format!("{:.2}", s.load[2])
             )
         };
-        page_header(ui, "📈", IC_GREEN, "Prestazioni", &sub);
+        page_header(ui, "📈", IC_GREEN, tr!("Performance"), &sub);
         if s.samples == 0 {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Raccolta dei primi dati…");
+                ui.label(tr!("Collecting the first data…"));
             });
             return;
         }
@@ -93,9 +96,9 @@ impl WinPanApp {
                             ui,
                             w,
                             "🔲",
-                            "Processore (CPU)",
+                            tr!("Processor (CPU)"),
                             &format!("{:.0} %", last(&s.cpu)),
-                            &format!("{} core logici", s.cores.len()),
+                            &tr!("{} logical cores", s.cores.len()),
                             &[(&s.cpu, cpu_c)],
                             100.0,
                         ),
@@ -103,15 +106,15 @@ impl WinPanApp {
                             ui,
                             w,
                             "🗐",
-                            "Memoria",
+                            tr!("Memory"),
                             &format!("{:.0} %", last(&s.mem)),
-                            &format!(
-                                "{} in uso su {}{}",
+                            &tr!(
+                                "{} in use of {}{}",
                                 human_size(s.mem_used),
                                 human_size(s.mem_total),
                                 if s.swap_total > 0 {
-                                    format!(
-                                        " · swap {} su {}",
+                                    tr!(
+                                        " · swap {} of {}",
                                         human_size(s.swap_used),
                                         human_size(s.swap_total)
                                     )
@@ -126,10 +129,10 @@ impl WinPanApp {
                             ui,
                             w,
                             "🖴",
-                            "Disco",
+                            tr!("Disk"),
                             &perf::rate_label(last(&s.disk_read) + last(&s.disk_write)),
-                            &format!(
-                                "Lettura {} · Scrittura {}",
+                            &tr!(
+                                "Read {} · Write {}",
                                 perf::rate_label(last(&s.disk_read)),
                                 perf::rate_label(last(&s.disk_write))
                             ),
@@ -140,10 +143,10 @@ impl WinPanApp {
                             ui,
                             w,
                             "🖧",
-                            "Rete",
+                            tr!("Network"),
                             &perf::rate_label(last(&s.net_rx) + last(&s.net_tx)),
-                            &format!(
-                                "Ricezione {} · Invio {}",
+                            &tr!(
+                                "Receive {} · Send {}",
                                 perf::rate_label(last(&s.net_rx)),
                                 perf::rate_label(last(&s.net_tx))
                             ),
@@ -155,7 +158,7 @@ impl WinPanApp {
                 });
 
                 ui.add_space(4.0);
-                ui.label(RichText::new("Utilizzo per core").size(15.0).strong());
+                ui.label(RichText::new(tr!("Usage per core")).size(15.0).strong());
                 ui.add_space(4.0);
                 card_frame(ui).show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -203,12 +206,12 @@ impl WinPanApp {
 
                 ui.add_space(10.0);
                 ui.label(
-                    RichText::new("Processi che usano più risorse")
+                    RichText::new(tr!("Processes using the most resources"))
                         .size(15.0)
                         .strong(),
                 );
                 ui.label(
-                    RichText::new("100 % = un core del processore usato per intero")
+                    RichText::new(tr!("100 % = one processor core fully used"))
                         .small()
                         .color(p.text_muted),
                 );
@@ -216,7 +219,7 @@ impl WinPanApp {
                 let widths = [
                     col_width(
                         ui,
-                        "Nome",
+                        tr!("Name"),
                         s.top.iter().map(|t| t.name.as_str()),
                         0.0,
                         260.0,
@@ -226,8 +229,7 @@ impl WinPanApp {
                 ];
                 let [w_name, w_pid, w_cpu] = widths;
                 content_frame(ui).show(ui, |ui| {
-                    TableBuilder::new(ui)
-                        .id_salt(widths_salt("procs", &widths))
+                    sized_table(ui, "procs", &widths)
                         .striped(true)
                         .vscroll(false)
                         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
@@ -236,7 +238,7 @@ impl WinPanApp {
                         .column(Column::initial(w_cpu).clip(true))
                         .column(Column::remainder().at_least(80.0).clip(true))
                         .header(ROW_H, |mut h| {
-                            for t in ["Nome", "PID", "CPU", "Memoria"] {
+                            for t in [tr!("Name"), "PID", "CPU", tr!("Memory")] {
                                 h.col(|ui| {
                                     ui.strong(t);
                                 });
@@ -253,7 +255,7 @@ impl WinPanApp {
                                 });
                                 row.col(|ui| {
                                     usage_bar(ui, t.cpu / 100.0, 46.0, p);
-                                    ui.label(format!("{:.1} %", t.cpu).replace('.', ","));
+                                    ui.label(crate::i18n::decimals(format!("{:.1} %", t.cpu)));
                                 });
                                 row.col(|ui| {
                                     ui.label(human_size(t.mem));

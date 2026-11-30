@@ -29,16 +29,16 @@ pub fn load() -> Shares {
     if let Ok(text) = fs::read_to_string("/etc/samba/smb.conf") {
         shares.extend(parse_smb_conf(&text, "/etc/samba/smb.conf"));
     }
-    // Shares made from the file manager ("Condividi questa cartella").
+    // Shares made from the file manager ("Local Network Share").
     match run("net", &["usershare", "info", "*"]) {
-        Ok(out) => shares.extend(parse_smb_conf(&out, "Condivisione utente")),
+        Ok(out) => shares.extend(parse_smb_conf(&out, tr!("User share"))),
         Err(_) => {
             if let Ok(rd) = fs::read_dir("/var/lib/samba/usershares") {
                 for e in rd.flatten() {
                     if let Ok(text) = fs::read_to_string(e.path()) {
                         let name = e.file_name().to_string_lossy().into_owned();
                         let body = format!("[{name}]\n{text}");
-                        shares.extend(parse_smb_conf(&body, "Condivisione utente"));
+                        shares.extend(parse_smb_conf(&body, tr!("User share")));
                     }
                 }
             }
@@ -49,7 +49,8 @@ pub fn load() -> Shares {
     }
     if !samba_installed {
         notes.push(
-            "Samba non è installato: questo computer non condivide cartelle con PC Windows.".into(),
+            tr!("Samba is not installed: this computer does not share folders with Windows PCs.")
+                .into(),
         );
     }
     Shares {
@@ -67,13 +68,13 @@ pub fn parse_smb_conf(text: &str, source: &str) -> Vec<Share> {
     let finish = |s: Option<Share>, ro: bool, guest: bool, out: &mut Vec<Share>| {
         if let Some(mut s) = s {
             let mut a = if ro {
-                "Sola lettura"
+                tr!("Read only")
             } else {
-                "Lettura e scrittura"
+                tr!("Read and write")
             }
             .to_string();
             if guest {
-                a.push_str(", accesso ospite");
+                a.push_str(tr!(", guest access"));
             }
             s.access = a;
             out.push(s);
@@ -93,9 +94,9 @@ pub fn parse_smb_conf(text: &str, source: &str) -> Vec<Share> {
                 continue;
             }
             let kind = if name == "printers" || name == "print$" {
-                "Stampanti (SMB)"
+                tr!("Printers (SMB)")
             } else {
-                "Rete Windows (SMB)"
+                tr!("Windows network (SMB)")
             };
             cur = Some(Share {
                 name,
@@ -146,9 +147,9 @@ pub fn parse_exports(text: &str) -> Vec<Share> {
                 kind: "NFS (Linux/Unix)",
                 comment: clients.join(" "),
                 access: if rw {
-                    "Lettura e scrittura"
+                    tr!("Read and write")
                 } else {
-                    "Sola lettura"
+                    tr!("Read only")
                 }
                 .into(),
                 source: "/etc/exports".into(),
@@ -167,15 +168,15 @@ mod tests {
         let s = parse_smb_conf(conf, "smb.conf");
         assert_eq!(s.len(), 2);
         assert_eq!(s[0].name, "Musica");
-        assert_eq!(s[0].access, "Lettura e scrittura, accesso ospite");
-        assert_eq!(s[1].kind, "Stampanti (SMB)");
-        assert_eq!(s[1].access, "Sola lettura");
+        assert_eq!(s[0].access, "Read and write, guest access");
+        assert_eq!(s[1].kind, "Printers (SMB)");
+        assert_eq!(s[1].access, "Read only");
     }
 
     #[test]
     fn parses_nfs_exports() {
         let s = parse_exports("# c\n/srv/dati 192.168.1.0/24(rw,sync)\n");
         assert_eq!(s[0].name, "dati");
-        assert_eq!(s[0].access, "Lettura e scrittura");
+        assert_eq!(s[0].access, "Read and write");
     }
 }

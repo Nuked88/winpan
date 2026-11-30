@@ -9,9 +9,12 @@ impl WinPanApp {
         let subtitle = if node == Node::Root {
             let host = self
                 .overview
-                .get("Nome computer")
-                .unwrap_or("questo computer");
-            let os = self.overview.get("Sistema operativo").unwrap_or("Linux");
+                .get(tr!("Computer name"))
+                .unwrap_or(tr!("this computer"));
+            let os = self
+                .overview
+                .get(tr!("Operating system"))
+                .unwrap_or("Linux");
             format!("{host} · {os}")
         } else {
             node.description().to_string()
@@ -26,7 +29,7 @@ impl WinPanApp {
                 let mut go_events_errors = false;
                 if node == Node::Root {
                     ui.add_space(4.0);
-                    ui.label(RichText::new("Stato del sistema").size(15.0).strong());
+                    ui.label(RichText::new(tr!("System status")).size(15.0).strong());
                     ui.add_space(4.0);
                     let problems = self.device_problems();
                     let failed = self.failed_services().len();
@@ -34,15 +37,12 @@ impl WinPanApp {
                         (
                             Node::Devices,
                             if !self.devices_loaded {
-                                ("…", p.text_muted, "Analisi dell'hardware…".to_string())
+                                ("…", p.text_muted, tr!("Scanning hardware…").to_string())
                             } else if problems == 0 {
                                 (
                                     "✔",
                                     p.ok,
-                                    format!(
-                                        "{} dispositivi, tutti funzionanti",
-                                        self.devices.len()
-                                    ),
+                                    tr!("{} devices, all working", self.devices.len()),
                                 )
                             } else {
                                 (
@@ -50,8 +50,8 @@ impl WinPanApp {
                                     p.warn,
                                     plural(
                                         problems,
-                                        "dispositivo senza driver",
-                                        "dispositivi senza driver",
+                                        tr!("device without a driver"),
+                                        tr!("devices without a driver"),
                                     ),
                                 )
                             },
@@ -59,47 +59,41 @@ impl WinPanApp {
                         (
                             Node::Services,
                             if self.services_error.is_some() {
-                                ("?", p.text_muted, "Servizi non disponibili".to_string())
+                                ("?", p.text_muted, tr!("Services not available").to_string())
                             } else if !self.services_loaded {
-                                ("…", p.text_muted, "Lettura servizi…".to_string())
+                                ("…", p.text_muted, tr!("Reading services…").to_string())
                             } else if failed == 0 {
                                 let running =
                                     self.services.iter().filter(|s| s.is_running()).count();
-                                (
-                                    "✔",
-                                    p.ok,
-                                    format!("{running} servizi in esecuzione, nessun errore"),
-                                )
+                                ("✔", p.ok, tr!("{} services running, no errors", running))
                             } else {
                                 (
                                     "✖",
                                     p.error,
-                                    plural(failed, "servizio non riuscito", "servizi non riusciti"),
+                                    plural(failed, tr!("service failed"), tr!("services failed")),
                                 )
                             },
                         ),
                         (
                             Node::EventLog(Log::System),
                             match self.errors_24h {
-                                None => ("…", p.text_muted, "Lettura registri…".to_string()),
+                                None => ("…", p.text_muted, tr!("Reading logs…").to_string()),
                                 Some(0) => {
-                                    ("✔", p.ok, "Nessun errore nelle ultime 24 ore".to_string())
+                                    ("✔", p.ok, tr!("No errors in the last 24 hours").to_string())
                                 }
                                 Some(n) if n >= 999 => (
                                     "✖",
                                     p.error,
-                                    "Oltre 999 errori nelle ultime 24 ore".to_string(),
+                                    tr!("More than 999 errors in the last 24 hours").to_string(),
                                 ),
-                                Some(n) => {
-                                    ("✖", p.error, format!("{n} errori nelle ultime 24 ore"))
-                                }
+                                Some(n) => ("✖", p.error, tr!("{} errors in the last 24 hours", n)),
                             },
                         ),
                     ];
                     let clicked = card_grid(ui, cards.len(), 230.0, |ui, i, w| {
                         let (target, (glyph, color, text)) = &cards[i];
                         let title = match target {
-                            Node::EventLog(_) => "Eventi".to_string(),
+                            Node::EventLog(_) => tr!("Events").to_string(),
                             t => t.label(),
                         };
                         status_card(ui, w, glyph, *color, &title, text).clicked()
@@ -113,7 +107,7 @@ impl WinPanApp {
                     ui.add_space(14.0);
                 }
 
-                ui.label(RichText::new("Strumenti").size(15.0).strong());
+                ui.label(RichText::new(tr!("Tools")).size(15.0).strong());
                 ui.add_space(4.0);
                 let tools: Vec<Node> = if node == Node::Root {
                     vec![
@@ -136,7 +130,7 @@ impl WinPanApp {
                         t => t.icon(),
                     };
                     let title = match t {
-                        Node::EventLog(Log::System) => "Visualizzatore eventi".to_string(),
+                        Node::EventLog(Log::System) => tr!("Event Viewer").to_string(),
                         t => t.label(),
                     };
                     tile(ui, w, g, c, &title, t.description()).clicked()
@@ -146,11 +140,7 @@ impl WinPanApp {
 
                 if node == Node::Root {
                     ui.add_space(14.0);
-                    ui.label(
-                        RichText::new("Informazioni sul sistema")
-                            .size(15.0)
-                            .strong(),
-                    );
+                    ui.label(RichText::new(tr!("System information")).size(15.0).strong());
                     ui.add_space(4.0);
                     card_frame(ui).show(ui, |ui| {
                         ui.set_width(ui.available_width());

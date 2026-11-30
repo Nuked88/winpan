@@ -1,23 +1,35 @@
 //! Device Manager page and Properties window, with live change detection:
 //! a device that appears or disappears is scrolled into view, flashes twice and
-//! keeps a "Nuovo"/"Rimosso" mark for a while.
+//! keeps a "New"/"Removed" mark for a while.
 
 use super::*;
 
-/// Icon for a "per connessione" group.
+/// Icon for a "by connection" group (bus names are translated, so compare translated).
 fn bus_icon(bus: &str) -> (&'static str, Color32) {
-    match bus {
-        "Bus USB" => ("🔌", IC_GRAY),
-        b if b.starts_with("Bus PCI") => ("🖧", IC_BLUE),
-        "Sistema (scheda madre)" => ("💻", IC_BLUE),
-        b if b.starts_with("Interni") => ("⌨", IC_TEAL),
-        b if b.starts_with("Virtuali") => ("⚙", IC_GRAY),
-        "Processore (CPU)" => ("🔲", IC_GREEN),
-        "Uscite video" => ("🖵", IC_BLUE),
-        "Alimentazione" => ("🔋", IC_GREEN),
-        b if b.contains("Bluetooth") => ("ᛒ", IC_BLUE),
-        b if b.contains("SATA") => ("🖴", IC_PURPLE),
-        _ => ("🔗", IC_GRAY),
+    let is = |en: &str| bus == crate::i18n::t(en);
+    let starts = |en: &str| bus.starts_with(crate::i18n::t(en));
+    if is("USB bus") {
+        ("🔌", IC_GRAY)
+    } else if starts("PCI bus") {
+        ("🖧", IC_BLUE)
+    } else if is("System (motherboard)") {
+        ("💻", IC_BLUE)
+    } else if starts("Internal") {
+        ("⌨", IC_TEAL)
+    } else if starts("Virtual") {
+        ("⚙", IC_GRAY)
+    } else if is("Processor (CPU)") {
+        ("🔲", IC_GREEN)
+    } else if is("Video outputs") {
+        ("🖵", IC_BLUE)
+    } else if is("Power supply") {
+        ("🔋", IC_GREEN)
+    } else if bus.contains("Bluetooth") {
+        ("ᛒ", IC_BLUE)
+    } else if bus.contains("SATA") {
+        ("🖴", IC_PURPLE)
+    } else {
+        ("🔗", IC_GRAY)
     }
 }
 
@@ -106,17 +118,18 @@ impl WinPanApp {
         let p = pal(ui);
         let problems = self.device_problems();
         let mut sub = if problems > 0 {
-            format!(
-                "{} dispositivi · {problems} con problemi",
-                self.devices.len()
+            tr!(
+                "{} devices · {} with problems",
+                self.devices.len(),
+                problems
             )
         } else {
-            format!("{} dispositivi · tutti funzionanti", self.devices.len())
+            tr!("{} devices · all working", self.devices.len())
         };
         if self.dev_autoscan {
-            sub.push_str(" · rilevamento automatico attivo");
+            sub.push_str(tr!(" · automatic detection on"));
         }
-        page_header(ui, "🖥", IC_TEAL, "Gestione dispositivi", &sub);
+        page_header(ui, "🖥", IC_TEAL, tr!("Device Manager"), &sub);
         if !self.devices_loaded {
             ui.spinner();
             return;
@@ -144,11 +157,12 @@ impl WinPanApp {
 
         let host = self
             .overview
-            .get("Nome computer")
-            .unwrap_or("Computer")
+            .get(tr!("Computer name"))
+            .unwrap_or(tr!("Computer"))
             .to_string();
         let groups = self.device_groups();
         let mut open_props = None;
+        let mut dismiss: Option<String> = None;
         let mut select = None;
         let mut toggle_group = None;
         let mut scrolled = false;
@@ -215,9 +229,16 @@ impl WinPanApp {
                                     );
                                 }
                                 if *m {
-                                    row_pill(ui, rect, "Nuovo", p.ok);
+                                    row_pill(ui, rect, tr!("New"), p.ok);
                                 } else {
-                                    row_pill(ui, rect, "Rimosso", p.text_muted);
+                                    // Say plainly that the row goes away by itself.
+                                    let left = (DEV_MARK_FOR.as_secs_f32() - t).ceil().max(1.0);
+                                    row_pill(
+                                        ui,
+                                        rect,
+                                        &tr!("Removed · disappears in {} s", left as u32),
+                                        p.text_muted,
+                                    );
                                 }
                             }
                             if self.dev_scroll_to.as_ref() == Some(&key) {
@@ -225,9 +246,16 @@ impl WinPanApp {
                                 scrolled = true;
                             }
                             if removed {
-                                row.resp.on_hover_text(
-                                    "Questo dispositivo è stato scollegato o non è più visto dal sistema.",
-                                );
+                                let resp = row.resp.on_hover_text(tr!(
+                                    "This device was unplugged or is no longer seen by the system.\nIt stays here for {} seconds so you can see what changed, then it disappears by itself.\nRight-click to remove it now.",
+                                    DEV_MARK_FOR.as_secs()
+                                ));
+                                resp.context_menu(|ui| {
+                                    if ui.button(tr!("✖  Remove from list now")).clicked() {
+                                        dismiss = Some(key.clone());
+                                        ui.close();
+                                    }
+                                });
                                 continue;
                             }
                             if row.resp.clicked() {
@@ -237,7 +265,7 @@ impl WinPanApp {
                                 open_props = Some(key.clone());
                             }
                             row.resp.context_menu(|ui| {
-                                if ui.button("📝  Proprietà").clicked() {
+                                if ui.button(tr!("📝  Properties")).clicked() {
                                     open_props = Some(key.clone());
                                     ui.close();
                                 }
@@ -247,6 +275,9 @@ impl WinPanApp {
                 });
         });
         drop(groups);
+        if let Some(k) = dismiss {
+            self.dev_changes.retain(|c| c.key != k);
+        }
         if scrolled {
             self.dev_scroll_to = None;
         }
@@ -292,7 +323,7 @@ impl WinPanApp {
         };
         let mut open = true;
         let mut close = false;
-        egui::Window::new(format!("Proprietà - {}", d.name))
+        egui::Window::new(tr!("Properties - {}", d.name))
             .id(egui::Id::unique("dev_props"))
             .default_pos([340.0, 110.0])
             .open(&mut open)
@@ -300,7 +331,7 @@ impl WinPanApp {
             .collapsible(false)
             .show(ctx, |ui| {
                 let p = pal(ui);
-                tabs(ui, &mut tab, &["Generale", "Driver", "Dettagli"]);
+                tabs(ui, &mut tab, &[tr!("General"), tr!("Driver"), tr!("Verbose")]);
                 ui.add_space(6.0);
                 match tab {
                     0 => {
@@ -317,25 +348,25 @@ impl WinPanApp {
                             .num_columns(2)
                             .spacing([16.0, 6.0])
                             .show(ui, |ui| {
-                                ui.label(RichText::new("Tipo dispositivo:").color(p.text_muted));
+                                ui.label(RichText::new(tr!("Device type:")).color(p.text_muted));
                                 ui.label(d.category.label());
                                 ui.end_row();
-                                ui.label(RichText::new("Produttore:").color(p.text_muted));
+                                ui.label(RichText::new(tr!("Manufacturer:")).color(p.text_muted));
                                 ui.label(if d.manufacturer.is_empty() {
-                                    "Sconosciuto"
+                                    tr!("Unknown")
                                 } else {
                                     &d.manufacturer
                                 });
                                 ui.end_row();
-                                ui.label(RichText::new("Posizione:").color(p.text_muted));
+                                ui.label(RichText::new(tr!("Location:")).color(p.text_muted));
                                 ui.label(if d.location.is_empty() { "—" } else { &d.location });
                                 ui.end_row();
-                                ui.label(RichText::new("Connessione:").color(p.text_muted));
+                                ui.label(RichText::new(tr!("Connection:")).color(p.text_muted));
                                 ui.label(&d.bus);
                                 ui.end_row();
                             });
                         ui.add_space(10.0);
-                        ui.label("Stato dispositivo");
+                        ui.label(tr!("Device status"));
                         card_frame(ui).show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             match &d.problem {
@@ -360,26 +391,25 @@ impl WinPanApp {
                             .spacing([16.0, 6.0])
                             .show(ui, |ui| {
                                 ui.label(
-                                    RichText::new("Driver (modulo kernel):").color(p.text_muted),
+                                    RichText::new(tr!("Driver (kernel module):")).color(p.text_muted),
                                 );
-                                ui.label(d.driver.clone().unwrap_or_else(|| "Nessuno".into()));
+                                ui.label(d.driver.clone().unwrap_or_else(|| tr!("None").into()));
                                 ui.end_row();
-                                ui.label(RichText::new("Versione driver:").color(p.text_muted));
+                                ui.label(RichText::new(tr!("Driver version:")).color(p.text_muted));
                                 ui.label(
                                     d.driver_version()
-                                        .unwrap_or_else(|| "Incluso nel kernel".into()),
+                                        .unwrap_or_else(|| tr!("Built into the kernel").into()),
                                 );
                                 ui.end_row();
-                                ui.label(RichText::new("Fornitore driver:").color(p.text_muted));
-                                ui.label("Kernel Linux");
+                                ui.label(RichText::new(tr!("Driver provider:")).color(p.text_muted));
+                                ui.label(tr!("Linux kernel"));
                                 ui.end_row();
                             });
                         ui.add_space(8.0);
                         info_banner(
                             ui,
                             "ℹ",
-                            "Su Linux i driver fanno parte del kernel e si aggiornano insieme al sistema: \
-                             di solito non serve installarli a mano come su Windows.",
+                            tr!("On Linux, drivers are part of the kernel and are updated together with the system: there is usually no need to install them by hand as on Windows."),
                         );
                     }
                     _ => {

@@ -1,4 +1,4 @@
-//! "Utilità di pianificazione": systemd timers and cron jobs, as a task library
+//! "Task Scheduler": systemd timers and cron jobs, as a task library
 //! with a details pane underneath (like the Windows Task Scheduler).
 
 use super::*;
@@ -7,13 +7,14 @@ impl WinPanApp {
     pub(super) fn page_sched(&mut self, ui: &mut Ui) {
         let p = pal(ui);
         let active = self.jobs.iter().filter(|j| j.enabled).count();
-        let sub = format!(
-            "{} attività · {active} attive · timer di systemd e cron",
-            self.jobs.len()
+        let sub = tr!(
+            "{} tasks · {} enabled · systemd timers and cron",
+            self.jobs.len(),
+            active
         );
-        page_header(ui, "🕓", IC_BLUE, "Utilità di pianificazione", &sub);
+        page_header(ui, "🕓", IC_BLUE, tr!("Task Scheduler"), &sub);
         if let Some(e) = &self.jobs_error {
-            error_box(ui, "Impossibile leggere le attività pianificate", e);
+            error_box(ui, tr!("Cannot read the scheduled tasks"), e);
             return;
         }
         if !self.jobs_loaded {
@@ -24,9 +25,9 @@ impl WinPanApp {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(
-                    RichText::new(
-                        "Operazione in corso… (potrebbe comparire la richiesta della password)",
-                    )
+                    RichText::new(tr!(
+                        "Operation in progress… (you may be asked for the password)"
+                    ))
                     .color(p.text_muted),
                 );
             });
@@ -35,11 +36,29 @@ impl WinPanApp {
         let widths = *self.job_widths.get_or_insert_with(|| {
             let j = &self.jobs;
             [
-                col_width(ui, "Nome", j.iter().map(|j| j.name.as_str()), 22.0, 300.0),
-                col_width(ui, "Stato", j.iter().map(sched::Job::status), 0.0, 140.0),
-                col_width(ui, "Prossima esecuzione", ["00/00/0000 00:00"], 0.0, 240.0),
-                col_width(ui, "Ultima esecuzione", ["00/00/0000 00:00"], 0.0, 240.0),
-                col_width(ui, "Tipo", j.iter().map(|j| j.kind.label()), 0.0, 160.0),
+                col_width(
+                    ui,
+                    tr!("Name"),
+                    j.iter().map(|j| j.name.as_str()),
+                    22.0,
+                    300.0,
+                ),
+                col_width(
+                    ui,
+                    tr!("Status"),
+                    j.iter().map(sched::Job::status),
+                    0.0,
+                    140.0,
+                ),
+                col_width(ui, tr!("Next run time"), ["00/00/0000 00:00"], 0.0, 240.0),
+                col_width(ui, tr!("Last run time"), ["00/00/0000 00:00"], 0.0, 240.0),
+                col_width(
+                    ui,
+                    tr!("Type"),
+                    j.iter().map(|j| j.kind.label()),
+                    0.0,
+                    160.0,
+                ),
             ]
         });
 
@@ -60,7 +79,7 @@ impl WinPanApp {
                     ui.set_min_height(ui.available_height());
                     let Some(j) = &selected else {
                         ui.label(
-                            RichText::new("Seleziona un'attività per vederne i dettagli.")
+                            RichText::new(tr!("Select a task to see its details."))
                                 .color(p.text_muted),
                         );
                         return;
@@ -73,30 +92,30 @@ impl WinPanApp {
                             .num_columns(2)
                             .spacing([16.0, 5.0])
                             .show(ui, |ui| {
-                                ui.label(k("Descrizione:"));
+                                ui.label(k(tr!("Description:")));
                                 ui.label(if j.description.is_empty() {
                                     "—"
                                 } else {
                                     &j.description
                                 });
                                 ui.end_row();
-                                ui.label(k("Attivazione:"));
+                                ui.label(k(tr!("Trigger:")));
                                 ui.label(&j.trigger);
                                 ui.end_row();
-                                ui.label(k("Azione:"));
+                                ui.label(k(tr!("Action:")));
                                 ui.add(
                                     egui::Label::new(RichText::new(&j.action).monospace())
                                         .selectable(true)
                                         .wrap(),
                                 );
                                 ui.end_row();
-                                ui.label(k("Esegui come:"));
+                                ui.label(k(tr!("Run as:")));
                                 ui.label(&j.user);
                                 ui.end_row();
-                                ui.label(k("Tipo:"));
+                                ui.label(k(tr!("Type:")));
                                 ui.label(j.kind.label());
                                 ui.end_row();
-                                ui.label(k("Definita in:"));
+                                ui.label(k(tr!("Defined in:")));
                                 ui.add(
                                     egui::Label::new(RichText::new(&j.source).monospace())
                                         .selectable(true),
@@ -107,7 +126,7 @@ impl WinPanApp {
                             ui.add_space(6.0);
                             ui.label(
                                 RichText::new(
-                                    "ℹ Le attività cron si modificano con \"crontab -e\" o nei file in /etc/cron.d.",
+                                    tr!("ℹ Cron tasks are edited with \"crontab -e\" or in the files in /etc/cron.d."),
                                 )
                                 .small()
                                 .color(p.text_muted),
@@ -124,8 +143,7 @@ impl WinPanApp {
         content_frame(ui).show(ui, |ui| {
             let widths = fit_widths(ui, widths, 120.0);
             let [w_name, w_status, w_next, w_last, w_kind] = widths;
-            TableBuilder::new(ui)
-                .id_salt(widths_salt("jobs", &widths))
+            sized_table(ui, "jobs", &widths)
                 .striped(true)
                 .resizable(true)
                 .sense(Sense::click())
@@ -143,12 +161,12 @@ impl WinPanApp {
                 .column(Column::initial(w_kind).at_least(50.0).clip(true))
                 .header(ROW_H, |mut h| {
                     for t in [
-                        "Nome",
-                        "Stato",
-                        "Attivazione",
-                        "Prossima esecuzione",
-                        "Ultima esecuzione",
-                        "Tipo",
+                        tr!("Name"),
+                        tr!("Status"),
+                        tr!("Trigger"),
+                        tr!("Next run time"),
+                        tr!("Last run time"),
+                        tr!("Type"),
                     ] {
                         h.col(|ui| {
                             ui.strong(t);
@@ -195,10 +213,14 @@ impl WinPanApp {
                             clicked = Some(i);
                             let timer = j.kind != sched::Kind::Cron;
                             for (cmd, label, on) in [
-                                (Cmd::JobRun, "▶  Esegui ora", timer),
-                                (Cmd::JobEnable(true), "✔  Abilita", timer && !j.enabled),
-                                (Cmd::JobEnable(false), "🚫  Disabilita", timer && j.enabled),
-                                (Cmd::JobEvents, "📋  Visualizza cronologia", timer),
+                                (Cmd::JobRun, tr!("▶  Run now"), timer),
+                                (Cmd::JobEnable(true), tr!("✔  Enable"), timer && !j.enabled),
+                                (
+                                    Cmd::JobEnable(false),
+                                    tr!("🚫  Disable"),
+                                    timer && j.enabled,
+                                ),
+                                (Cmd::JobEvents, tr!("📋  View history"), timer),
                             ] {
                                 if ui.add_enabled(on, egui::Button::new(label)).clicked() {
                                     run = Some(cmd);

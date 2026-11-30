@@ -20,9 +20,9 @@ impl WinPanApp {
         let ctx = ui.ctx().clone();
         let p = pal(ui);
         let list_len = self.filtered_events().len();
-        let mut sub = format!("Numero di eventi: {list_len}");
+        let mut sub = tr!("Number of events: {}", list_len);
         if self.events.len() >= self.query.limit {
-            sub.push_str(&format!(" (ultimi {})", self.query.limit));
+            sub.push_str(&tr!(" (last {})", self.query.limit));
         }
         let (g, c) = Node::EventLog(log).icon();
         page_header(ui, g, c, log.label(), &sub);
@@ -31,15 +31,16 @@ impl WinPanApp {
             info_banner(
                 ui,
                 "ℹ",
-                "Stai vedendo solo una parte degli eventi. Per vederli tutti aggiungi il tuo utente al gruppo \
-                 \"systemd-journal\" con il comando qui sotto, poi esci e rientra nella sessione.",
+                tr!(
+                    "You are seeing only part of the events. To see them all, add your user to the \"systemd-journal\" group with the command below, then sign out and back in."
+                ),
             );
             ui.horizontal(|ui| {
                 let cmd = "sudo usermod -aG systemd-journal $USER";
                 ui.label(RichText::new(cmd).monospace());
-                if ui.small_button("📋 Copia comando").clicked() {
+                if ui.small_button(tr!("📋 Copy command")).clicked() {
                     ctx.copy_text(cmd.into());
-                    self.status = "Comando copiato negli appunti".into();
+                    self.status = tr!("Command copied to the clipboard").into();
                 }
             });
             ui.add_space(4.0);
@@ -49,7 +50,7 @@ impl WinPanApp {
         card_frame(ui).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Registrato:").color(p.text_muted));
+                ui.label(RichText::new(tr!("Logged:")).color(p.text_muted));
                 egui::ComboBox::from_id_salt("since")
                     .selected_text(self.query.since.label())
                     .show_ui(ui, |ui| {
@@ -60,7 +61,7 @@ impl WinPanApp {
                         }
                     });
                 ui.add_space(8.0);
-                ui.label(RichText::new("Livello:").color(p.text_muted));
+                ui.label(RichText::new(tr!("Level:")).color(p.text_muted));
                 for l in Level::ALL {
                     let r = ui.checkbox(
                         &mut self.query.levels[l.index()],
@@ -73,17 +74,17 @@ impl WinPanApp {
                 }
             });
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Servizio/unità:").color(p.text_muted));
+                ui.label(RichText::new(tr!("Service/unit:")).color(p.text_muted));
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut self.query.unit)
-                        .hint_text("es. NetworkManager.service")
+                        .hint_text(tr!("e.g. NetworkManager.service"))
                         .desired_width(210.0),
                 );
                 if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     apply = true;
                 }
-                search_box(ui, &mut self.ev_search, "Cerca nel testo…", 200.0);
-                if ui.button("Applica filtro").clicked() {
+                search_box(ui, &mut self.ev_search, tr!("Search the text…"), 200.0);
+                if ui.button(tr!("Apply filter")).clicked() {
                     apply = true;
                 }
                 if self.events_task.busy() {
@@ -98,7 +99,7 @@ impl WinPanApp {
         ui.add_space(6.0);
 
         if let Some(e) = &self.events_error {
-            error_box(ui, "Impossibile leggere il registro", e);
+            error_box(ui, tr!("Cannot read the log"), e);
             return;
         }
 
@@ -108,26 +109,32 @@ impl WinPanApp {
             [
                 col_width(
                     ui,
-                    "Livello",
+                    tr!("Level"),
                     Level::ALL.iter().map(|l| l.label()),
                     22.0,
                     160.0,
                 ),
                 col_width(
                     ui,
-                    "Data e ora",
+                    tr!("Date and time"),
                     ev.iter().map(|e| e.time.as_str()),
                     0.0,
                     220.0,
                 ),
                 col_width(
                     ui,
-                    "Origine",
+                    tr!("Source"),
                     ev.iter().map(|e| e.source.as_str()),
                     0.0,
                     220.0,
                 ),
-                col_width(ui, "Unità", ev.iter().map(|e| e.unit.as_str()), 0.0, 240.0),
+                col_width(
+                    ui,
+                    tr!("Unit"),
+                    ev.iter().map(|e| e.unit.as_str()),
+                    0.0,
+                    240.0,
+                ),
             ]
         });
         let list = self.filtered_events();
@@ -152,7 +159,7 @@ impl WinPanApp {
                 }
             }
             if list.is_empty() && !self.events_task.busy() {
-                ui.label(RichText::new("Nessun evento con questi filtri.").color(p.text_muted));
+                ui.label(RichText::new(tr!("No events match these filters.")).color(p.text_muted));
             }
         });
         ui.add_space(4.0);
@@ -192,7 +199,7 @@ impl WinPanApp {
                         card_frame(ui).show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.label(
-                                RichText::new("Seleziona un evento per vederne i dettagli.")
+                                RichText::new(tr!("Select an event to see its details."))
                                     .color(p.text_muted),
                             );
                         });
@@ -207,8 +214,7 @@ impl WinPanApp {
         content_frame(ui).show(ui, |ui| {
             let widths = fit_widths(ui, widths, 160.0);
             let [w_level, w_time, w_source, w_unit] = widths;
-            let mut tb = TableBuilder::new(ui)
-                .id_salt(widths_salt("ev", &widths))
+            let mut tb = sized_table(ui, "ev", &widths)
                 .striped(true)
                 .resizable(true)
                 .sense(Sense::click())
@@ -222,7 +228,13 @@ impl WinPanApp {
                 tb = tb.scroll_to_row(r, None);
             }
             tb.header(ROW_H, |mut h| {
-                for t in ["Livello", "Data e ora", "Origine", "Unità", "Messaggio"] {
+                for t in [
+                    tr!("Level"),
+                    tr!("Date and time"),
+                    tr!("Source"),
+                    tr!("Unit"),
+                    tr!("Message"),
+                ] {
                     h.col(|ui| {
                         ui.strong(t);
                     });
@@ -270,14 +282,14 @@ impl WinPanApp {
         }
     }
 
-    /// "Proprietà evento", opened with a double click (handy with the preview pane hidden).
+    /// "Event Properties", opened with a double click (handy with the preview pane hidden).
     pub(super) fn event_window(&mut self, ctx: &egui::Context) {
         let Some(ev) = self.ev_props.clone() else {
             return;
         };
         let mut open = true;
         let mut close = false;
-        egui::Window::new(format!("Proprietà evento - {}", ev.source))
+        egui::Window::new(tr!("Event Properties - {}", ev.source))
             .id(egui::Id::unique("ev_props"))
             .default_pos([300.0, 120.0])
             .open(&mut open)
@@ -290,7 +302,7 @@ impl WinPanApp {
                     if ui.button("   OK   ").clicked() {
                         close = true;
                     }
-                    if ui.button("📋  Copia").clicked() {
+                    if ui.button(tr!("📋  Copy")).clicked() {
                         let text = ev
                             .fields
                             .iter()

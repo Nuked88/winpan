@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+#[macro_use]
+mod i18n;
+
 mod demo;
 mod devices;
 mod disks;
@@ -42,7 +45,7 @@ fn prefer_x11() -> bool {
 fn main() -> eframe::Result {
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Gestione computer")
+            .with_title(tr!("Computer Management"))
             .with_app_id("winpan")
             .with_inner_size([1240.0, 780.0])
             .with_min_inner_size([820.0, 520.0])
@@ -56,7 +59,7 @@ fn main() -> eframe::Result {
         }));
     }
     eframe::run_native(
-        "Gestione computer",
+        tr!("Computer Management"),
         options,
         Box::new(|cc| Ok(Box::new(ui::WinPanApp::new(cc)))),
     )

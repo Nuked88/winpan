@@ -1,4 +1,4 @@
-//! Summary shown on the root node ("Gestione computer (locale)").
+//! Summary shown on the root node ("Computer Management (Local)").
 
 use crate::util::{human_size, read_attr};
 use std::fs;
@@ -24,9 +24,9 @@ fn uptime() -> Option<String> {
     let secs = secs as u64;
     let (d, h, m) = (secs / 86400, (secs % 86400) / 3600, (secs % 3600) / 60);
     Some(if d > 0 {
-        format!("{d} g {h} h {m} min")
+        tr!("{} d {} h {} min", d, h, m)
     } else {
-        format!("{h} h {m} min")
+        tr!("{} h {} min", h, m)
     })
 }
 
@@ -58,13 +58,16 @@ impl Overview {
                 rows.push((k.to_string(), v));
             }
         };
-        push("Nome computer", read_attr("/proc/sys/kernel/hostname"));
-        push("Sistema operativo", os_release());
+        push(tr!("Computer name"), read_attr("/proc/sys/kernel/hostname"));
+        push(tr!("Operating system"), os_release());
         push(
             "Kernel",
             read_attr("/proc/sys/kernel/osrelease").map(|r| format!("Linux {r}")),
         );
-        push("Architettura", Some(std::env::consts::ARCH.to_string()));
+        push(
+            tr!("Architecture"),
+            Some(std::env::consts::ARCH.to_string()),
+        );
         let cpu = fs::read_to_string("/proc/cpuinfo").ok().and_then(|c| {
             c.lines().find_map(|l| {
                 l.strip_prefix("model name")
@@ -75,16 +78,19 @@ impl Overview {
         let threads = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(1);
-        push("Processore", cpu.map(|c| format!("{c} ({threads} thread)")));
         push(
-            "Memoria installata (RAM)",
+            tr!("Processor"),
+            cpu.map(|c| tr!("{} ({} threads)", c, threads)),
+        );
+        push(
+            tr!("Installed memory (RAM)"),
             meminfo("MemTotal").map(|t| {
                 let avail = meminfo("MemAvailable").unwrap_or(0);
-                format!("{} ({} disponibili)", human_size(t), human_size(avail))
+                tr!("{} ({} available)", human_size(t), human_size(avail))
             }),
         );
         push(
-            "Produttore / modello",
+            tr!("Manufacturer / model"),
             match (
                 read_attr("/sys/class/dmi/id/sys_vendor"),
                 read_attr("/sys/class/dmi/id/product_name"),
@@ -94,9 +100,9 @@ impl Overview {
                 _ => None,
             },
         );
-        push("Tempo di attività", uptime());
+        push(tr!("Uptime"), uptime());
         push(
-            "Desktop",
+            tr!("Desktop"),
             std::env::var("XDG_CURRENT_DESKTOP")
                 .ok()
                 .filter(|s| !s.is_empty()),

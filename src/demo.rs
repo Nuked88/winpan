@@ -335,7 +335,7 @@ pub fn jobs() -> Vec<crate::sched::Job> {
         t(
             "apt-daily.timer",
             "Daily apt download activities",
-            "Ogni giorno alle 06:00",
+            tr!("Every day at 06:00"),
             "mar 2026-12-01 06:12:01 CET",
             "lun 2026-11-30 06:40:12 CET",
             "apt-daily.service",
@@ -344,7 +344,7 @@ pub fn jobs() -> Vec<crate::sched::Job> {
         t(
             "apt-daily-upgrade.timer",
             "Daily apt upgrade and clean activities",
-            "Ogni giorno alle 06:00",
+            tr!("Every day at 06:00"),
             "mar 2026-12-01 06:31:40 CET",
             "lun 2026-11-30 06:51:03 CET",
             "apt-daily-upgrade.service",
@@ -353,7 +353,7 @@ pub fn jobs() -> Vec<crate::sched::Job> {
         t(
             "fstrim.timer",
             "Discard unused blocks once a week",
-            "Ogni settimana (lunedì)",
+            tr!("Every week (Monday)"),
             "lun 2026-12-07 00:46:38 CET",
             "lun 2026-11-30 01:02:11 CET",
             "fstrim.service",
@@ -362,7 +362,7 @@ pub fn jobs() -> Vec<crate::sched::Job> {
         t(
             "logrotate.timer",
             "Daily rotation of log files",
-            "Ogni giorno a mezzanotte",
+            tr!("Every day at midnight"),
             "mar 2026-12-01 00:00:00 CET",
             "lun 2026-11-30 00:00:04 CET",
             "logrotate.service",
@@ -371,7 +371,7 @@ pub fn jobs() -> Vec<crate::sched::Job> {
         t(
             "man-db.timer",
             "Daily man-db regeneration",
-            "Ogni giorno a mezzanotte",
+            tr!("Every day at midnight"),
             "mar 2026-12-01 00:10:15 CET",
             "lun 2026-11-30 00:05:47 CET",
             "man-db.service",
@@ -380,7 +380,7 @@ pub fn jobs() -> Vec<crate::sched::Job> {
         t(
             "systemd-tmpfiles-clean.timer",
             "Daily Cleanup of Temporary Directories",
-            "15min dopo l'avvio; Ogni 1d",
+            tr!("15min after boot; Every 1d"),
             "mar 2026-12-01 09:27:44 CET",
             "lun 2026-11-30 09:27:44 CET",
             "systemd-tmpfiles-clean.service",
@@ -389,7 +389,7 @@ pub fn jobs() -> Vec<crate::sched::Job> {
         t(
             "e2scrub_all.timer",
             "Periodic ext4 Online Metadata Check",
-            "Calendario: Sun *-*-* 03:10:00",
+            tr!("Calendar: Sun *-*-* 03:10:00"),
             "—",
             "—",
             "e2scrub_all.service",
@@ -402,8 +402,8 @@ pub fn jobs() -> Vec<crate::sched::Job> {
         source: "~/.config/systemd/user/backup-foto.timer".into(),
         ..t(
             "backup-foto.timer",
-            "Backup delle foto sul disco Dati",
-            "Ogni giorno alle 21:30",
+            "Back up photos to the Data disk",
+            tr!("Every day at 21:30"),
             "lun 2026-11-30 21:30:00 CET",
             "dom 2026-11-29 21:30:02 CET",
             "backup-foto.service",
@@ -421,7 +421,7 @@ pub fn jobs() -> Vec<crate::sched::Job> {
 
 pub fn shares() -> crate::shares::Shares {
     let mut shares = crate::shares::parse_smb_conf(
-        "[global]\nworkgroup = WORKGROUP\n[Musica]\npath = /home/manuel/Musica\ncomment = Musica di casa\nread only = no\nguest ok = yes\n[Documenti]\npath = /media/manuel/Dati/Documenti\ncomment = Documenti condivisi\nread only = yes\n[printers]\npath = /var/spool/samba\ncomment = Tutte le stampanti\n",
+        "[global]\nworkgroup = WORKGROUP\n[Music]\npath = /home/manuel/Music\ncomment = Music for the whole family\nread only = no\nguest ok = yes\n[Documents]\npath = /media/manuel/Data/Documents\ncomment = Shared documents\nread only = yes\n[printers]\npath = /var/spool/samba\ncomment = All printers\n",
         "/etc/samba/smb.conf",
     );
     shares.extend(crate::shares::parse_exports(
@@ -436,8 +436,8 @@ pub fn shares() -> crate::shares::Shares {
 
 pub fn accounts() -> crate::users::Accounts {
     crate::users::parse(
-        "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nsyslog:x:104:110::/home/syslog:/usr/sbin/nologin\nmessagebus:x:102:105::/nonexistent:/usr/sbin/nologin\ngdm:x:120:125:Gnome Display Manager:/var/lib/gdm3:/bin/false\nmanuel:x:1000:1000:Manuel,,,:/home/manuel:/bin/bash\ngiulia:x:1001:1001:Giulia:/home/giulia:/bin/bash\nospite:x:1002:1002:Ospite:/home/ospite:/bin/bash\n",
-        "root:x:0:\nadm:x:4:syslog,manuel\ncdrom:x:24:manuel\nsudo:x:27:manuel\ndip:x:30:manuel\nplugdev:x:46:manuel,giulia\nlpadmin:x:122:manuel\nsambashare:x:130:manuel\nsystemd-journal:x:999:\ndocker:x:998:manuel\nmanuel:x:1000:\ngiulia:x:1001:\nospite:x:1002:\n",
+        "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nsyslog:x:104:110::/home/syslog:/usr/sbin/nologin\nmessagebus:x:102:105::/nonexistent:/usr/sbin/nologin\ngdm:x:120:125:Gnome Display Manager:/var/lib/gdm3:/bin/false\nmanuel:x:1000:1000:Manuel,,,:/home/manuel:/bin/bash\ngiulia:x:1001:1001:Giulia:/home/giulia:/bin/bash\nguest:x:1002:1002:Guest:/home/guest:/bin/bash\n",
+        "root:x:0:\nadm:x:4:syslog,manuel\ncdrom:x:24:manuel\nsudo:x:27:manuel\ndip:x:30:manuel\nplugdev:x:46:manuel,giulia\nlpadmin:x:122:manuel\nsambashare:x:130:manuel\nsystemd-journal:x:999:\ndocker:x:998:manuel\nmanuel:x:1000:\ngiulia:x:1001:\nguest:x:1002:\n",
         &(1000, 60000),
     )
 }
@@ -455,12 +455,12 @@ pub fn hotplug_device() -> Option<crate::devices::Device> {
         category: crate::devices::Category::DiskDrives,
         name: "SanDisk Ultra USB 3.0".into(),
         manufacturer: "SanDisk".into(),
-        location: "Porta 2-1 (bus 2, dispositivo 3)".into(),
+        location: tr!("Port 2-1 (bus 2, device 3)").into(),
         driver: Some("usb-storage".into()),
         problem: None,
-        details: vec![("ID hardware".into(), "USB\\VID_0781&PID_5581".into())],
-        bus: "Bus USB".into(),
+        details: vec![(tr!("Hardware IDs").into(), "USB\\VID_0781&PID_5581".into())],
+        bus: tr!("USB bus").into(),
     };
-    d.details.push(("Capacità".into(), "28,64 GB".into()));
+    d.details.push((tr!("Capacity").into(), "28.64 GB".into()));
     Some(d)
 }

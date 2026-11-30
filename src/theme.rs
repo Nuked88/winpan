@@ -14,9 +14,9 @@ pub enum ThemeChoice {
 impl ThemeChoice {
     pub fn label(self) -> &'static str {
         match self {
-            ThemeChoice::System => "Come il sistema",
-            ThemeChoice::Light => "Chiaro",
-            ThemeChoice::Dark => "Scuro",
+            ThemeChoice::System => tr!("Same as the system"),
+            ThemeChoice::Light => tr!("Light"),
+            ThemeChoice::Dark => tr!("Dark"),
         }
     }
     pub fn key(self) -> &'static str {
@@ -154,7 +154,14 @@ fn visuals(dark: bool) -> egui::Visuals {
         w.corner_radius = r;
     }
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.border);
+    // Text boxes must stand out from the dialog they sit in.
+    v.text_edit_bg_color = Some(if dark {
+        Color32::from_rgb(28, 28, 28)
+    } else {
+        Color32::WHITE
+    });
     if dark {
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(72, 72, 72));
         v.widgets.inactive.weak_bg_fill = Color32::from_rgb(55, 55, 55);
         v.widgets.inactive.bg_fill = Color32::from_rgb(55, 55, 55);
         v.widgets.hovered.weak_bg_fill = Color32::from_rgb(66, 66, 66);
@@ -181,7 +188,8 @@ pub fn setup(ctx: &egui::Context) {
             (TextStyle::Small, egui::FontId::new(11.0, Proportional)),
             (TextStyle::Body, egui::FontId::new(13.5, Proportional)),
             (TextStyle::Button, egui::FontId::new(13.5, Proportional)),
-            (TextStyle::Heading, egui::FontId::new(21.0, Proportional)),
+            // Used by egui for window titles: keep it close to a desktop title bar.
+            (TextStyle::Heading, egui::FontId::new(15.0, Proportional)),
             (TextStyle::Monospace, egui::FontId::new(12.5, Monospace)),
         ]
         .into();

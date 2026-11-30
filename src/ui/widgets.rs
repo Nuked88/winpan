@@ -338,7 +338,7 @@ pub(super) fn search_box(ui: &mut Ui, text: &mut String, hint: &str, width: f32)
             .hint_text(format!("🔍  {hint}"))
             .desired_width(width),
     );
-    if !text.is_empty() && ui.small_button("✖").on_hover_text("Cancella").clicked() {
+    if !text.is_empty() && ui.small_button("✖").on_hover_text(tr!("Clear")).clicked() {
         text.clear();
     }
 }
@@ -427,9 +427,9 @@ pub(super) fn disk_row(ui: &mut Ui, d: &Disk, selected: Option<&str>) -> Option<
     let (glyph, label) = if d.volume.name.starts_with("sr") {
         ("💿", format!("CD-ROM {}", d.index))
     } else if d.removable {
-        ("🔌", format!("Disco {}", d.index))
+        ("🔌", tr!("Disk {}", d.index))
     } else {
-        ("🖴", format!("Disco {}", d.index))
+        ("🖴", tr!("Disk {}", d.index))
     };
     painter.text(
         info.min + vec2(8.0, 8.0),
@@ -449,7 +449,7 @@ pub(super) fn disk_row(ui: &mut Ui, d: &Disk, selected: Option<&str>) -> Option<
         d.kind_label().to_string(),
         human_size(d.volume.size),
         if d.model.is_empty() {
-            "Online".to_string()
+            tr!("Online").to_string()
         } else {
             d.model.clone()
         },
@@ -465,14 +465,14 @@ pub(super) fn disk_row(ui: &mut Ui, d: &Disk, selected: Option<&str>) -> Option<
         );
     }
     let resp = ui.interact(info, ui.scope_id().with(("disk", d.index)), Sense::hover());
-    resp.on_hover_text(format!(
-        "{}\nModello: {}\nSeriale: {}\nConnessione: {}\nTabella partizioni: {}\nProtetto da scrittura: {}",
+    resp.on_hover_text(tr!(
+        "{}\nModel: {}\nSerial: {}\nConnection: {}\nPartition table: {}\nWrite-protected: {}",
         d.volume.path,
         d.model,
         d.serial,
         d.transport,
         d.table,
-        if d.readonly { "Sì" } else { "No" }
+        if d.readonly { tr!("Yes") } else { tr!("No") }
     ));
 
     // Partitions.
@@ -509,7 +509,7 @@ pub(super) fn disk_row(ui: &mut Ui, d: &Disk, selected: Option<&str>) -> Option<
             ),
             Segment::Free(n) => (
                 p.unallocated,
-                "Non allocato".to_string(),
+                tr!("Unallocated").to_string(),
                 human_size(*n),
                 String::new(),
                 None,
@@ -581,7 +581,7 @@ pub(super) fn disk_row(ui: &mut Ui, d: &Disk, selected: Option<&str>) -> Option<
             clip.rect_filled(used, CornerRadius::same(2), stripe);
         }
         if let Some(resp) = seg_resp {
-            let resp = resp.on_hover_text("Fai clic per selezionare");
+            let resp = resp.on_hover_text(tr!("Click to select"));
             if resp.clicked() {
                 clicked = path;
             }
@@ -602,7 +602,7 @@ pub(super) fn event_details(ui: &mut Ui, ev: &Event) {
                     .color(level_color(ev.level, p)),
             );
             ui.label(
-                RichText::new(format!("Evento — {}", ev.source))
+                RichText::new(tr!("Event — {}", ev.source))
                     .strong()
                     .size(14.5),
             );
@@ -626,27 +626,27 @@ pub(super) fn event_details(ui: &mut Ui, ev: &Event) {
                     .num_columns(4)
                     .spacing([16.0, 5.0])
                     .show(ui, |ui| {
-                        ui.label(k("Registro:"));
+                        ui.label(k(tr!("Log:")));
                         ui.label("journald");
-                        ui.label(k("Origine:"));
+                        ui.label(k(tr!("Source:")));
                         ui.label(&ev.source);
                         ui.end_row();
-                        ui.label(k("Data e ora:"));
+                        ui.label(k(tr!("Date and time:")));
                         ui.label(&ev.time);
-                        ui.label(k("Unità:"));
+                        ui.label(k(tr!("Unit:")));
                         ui.label(&ev.unit);
                         ui.end_row();
-                        ui.label(k("Livello:"));
+                        ui.label(k(tr!("Level:")));
                         ui.label(RichText::new(ev.level.label()).color(level_color(ev.level, p)));
                         ui.label(k("PID:"));
                         ui.label(&ev.pid);
                         ui.end_row();
-                        ui.label(k("Computer:"));
+                        ui.label(k(tr!("Computer:")));
                         ui.label(&ev.host);
                         ui.end_row();
                     });
                 ui.add_space(4.0);
-                egui::CollapsingHeader::new("Tutti i campi (dettagli tecnici)").show(ui, |ui| {
+                egui::CollapsingHeader::new(tr!("All fields (technical details)")).show(ui, |ui| {
                     egui::Grid::new("ev_fields")
                         .num_columns(2)
                         .striped(true)
@@ -676,7 +676,7 @@ pub(super) fn list_box(ui: &mut Ui, id: &str, items: &[String]) {
                 .max_height(140.0)
                 .show(ui, |ui| {
                     if items.is_empty() {
-                        ui.label(RichText::new("(nessuno)").color(p.text_muted));
+                        ui.label(RichText::new(tr!("(none)")).color(p.text_muted));
                     }
                     for i in items {
                         icon_label(ui, RichText::new("⚙").color(IC_GRAY), RichText::new(i));
@@ -746,16 +746,29 @@ pub(super) fn col_width<'a>(
     (w + 16.0).min(max).ceil()
 }
 
-/// Stable id for a table whose column widths were measured: when the content changes
-/// enough to need different widths, the table starts again from the new measurements.
-pub(super) fn widths_salt(name: &'static str, widths: &[f32]) -> (&'static str, Vec<i32>) {
-    (
-        name,
-        widths.iter().map(|w| (*w / 8.0).round() as i32).collect(),
-    )
+/// A table whose columns were sized from its content. The table keeps the same id (so
+/// its scroll position and selection never jump); when the measured widths change, only
+/// its column widths are reset to the new measurements.
+pub(super) fn sized_table<'a>(
+    ui: &'a mut Ui,
+    name: &'static str,
+    widths: &[f32],
+) -> TableBuilder<'a> {
+    let key = ui.scope_id().with(("table_widths", name));
+    let q: Vec<i32> = widths.iter().map(|w| (*w / 4.0).round() as i32).collect();
+    let changed = ui.data_mut(|d| {
+        let prev = d.get_temp::<Vec<i32>>(key);
+        d.insert_temp(key, q.clone());
+        prev.is_some_and(|p| p != q)
+    });
+    let tb = TableBuilder::new(ui).id_salt(name);
+    if changed {
+        tb.reset();
+    }
+    tb
 }
 
-/// A small colored label at the right end of a row ("Nuovo", "Rimosso").
+/// A small colored label at the right end of a row ("New", "Removed").
 pub(super) fn row_pill(ui: &Ui, row: Rect, text: &str, color: Color32) {
     let font = FontId::proportional(11.5);
     let galley = ui
@@ -839,7 +852,7 @@ pub(super) fn open_with_desktop(path: &str) -> Result<(), String> {
         .arg(path)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Impossibile aprire {path}: {e}"))
+        .map_err(|e| tr!("Cannot open {}: {}", path, e))
 }
 
 /// Header cell that sorts the table when clicked.
@@ -857,7 +870,7 @@ pub(super) fn sort_header<T: PartialEq + Copy>(
     };
     if ui
         .add(egui::Button::new(RichText::new(format!("{title}{arrow}")).strong()).frame(false))
-        .on_hover_text("Fai clic per ordinare")
+        .on_hover_text(tr!("Click to sort"))
         .clicked()
     {
         *clicked = Some(col);
@@ -922,8 +935,14 @@ mod tests {
 
     #[test]
     fn systemd_dates_become_windows_style() {
-        assert_eq!(short_date("mar 2026-12-01 06:12:01 CET"), "01/12/2026 06:12");
-        assert_eq!(short_date("Tue 2026-12-01 06:12:01 UTC"), "01/12/2026 06:12");
+        assert_eq!(
+            short_date("mar 2026-12-01 06:12:01 CET"),
+            "01/12/2026 06:12"
+        );
+        assert_eq!(
+            short_date("Tue 2026-12-01 06:12:01 UTC"),
+            "01/12/2026 06:12"
+        );
         assert_eq!(short_date("—"), "—");
     }
 }

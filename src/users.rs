@@ -1,4 +1,5 @@
-//! "Utenti e gruppi locali": read from /etc/passwd and /etc/group (read only).
+//! "Local Users and Groups": read from /etc/passwd and /etc/group, changed with the
+//! standard tools (useradd, usermod, gpasswd, …) run as administrator through pkexec.
 
 use std::fs;
 
@@ -14,18 +15,26 @@ pub struct User {
     pub is_admin: bool,
     pub system: bool,
     pub can_login: bool,
+    /// Locked by an administrator ("Account is disabled" in Windows).
+    pub disabled: bool,
 }
 
 impl User {
+    /// root and the person running WinPan: deleting, disabling or demoting them could
+    /// lock everyone out of the computer.
+    pub fn protected(&self) -> bool {
+        self.uid == 0 || Some(self.uid) == current_uid()
+    }
+
     pub fn account_type(&self) -> &'static str {
         if self.uid == 0 {
-            "Super amministratore (root)"
+            tr!("Super administrator (root)")
         } else if self.system {
-            "Account di sistema"
+            tr!("System account")
         } else if self.is_admin {
-            "Amministratore"
+            tr!("Administrator")
         } else {
-            "Utente standard"
+            tr!("Standard user")
         }
     }
 }
@@ -43,32 +52,32 @@ impl Group {
     pub fn description(&self) -> &'static str {
         match self.name.as_str() {
             "sudo" | "wheel" | "admin" => {
-                "Amministratori: possono usare sudo e modificare il sistema"
+                tr!("Administrators: can use sudo and change the system")
             }
-            "adm" => "Lettura dei registri di sistema",
-            "systemd-journal" => "Lettura di tutti gli eventi (journald)",
-            "lpadmin" => "Gestione delle stampanti",
-            "lp" => "Uso delle stampanti",
-            "plugdev" => "Accesso ai dispositivi rimovibili",
-            "audio" => "Accesso diretto ai dispositivi audio",
-            "video" => "Accesso diretto alla scheda video e webcam",
-            "render" => "Accelerazione grafica (GPU)",
-            "input" => "Accesso diretto a tastiere, mouse e controller",
-            "dialout" | "uucp" => "Porte seriali e modem",
-            "cdrom" | "optical" => "Unità CD/DVD",
-            "docker" => "Usare Docker senza sudo",
-            "libvirt" | "libvirtd" => "Gestione delle macchine virtuali",
-            "kvm" => "Virtualizzazione hardware (KVM)",
-            "sambashare" => "Condividere cartelle in rete (Samba)",
-            "netdev" => "Configurazione della rete",
-            "bluetooth" => "Accesso al Bluetooth",
-            "storage" | "disk" => "Accesso diretto ai dischi",
-            "users" => "Utenti del sistema",
-            "games" => "Giochi installati per tutti",
-            "vboxusers" => "Usare VirtualBox",
-            "wireshark" => "Catturare il traffico di rete",
-            "dip" => "Connessioni dial-up",
-            _ if self.system => "Gruppo di sistema",
+            "adm" => tr!("Read system logs"),
+            "systemd-journal" => tr!("Read all events (journald)"),
+            "lpadmin" => tr!("Manage printers"),
+            "lp" => tr!("Use printers"),
+            "plugdev" => tr!("Access removable devices"),
+            "audio" => tr!("Direct access to audio devices"),
+            "video" => tr!("Direct access to the graphics card and webcam"),
+            "render" => tr!("Graphics acceleration (GPU)"),
+            "input" => tr!("Direct access to keyboards, mice and controllers"),
+            "dialout" | "uucp" => tr!("Serial ports and modems"),
+            "cdrom" | "optical" => tr!("CD/DVD drives"),
+            "docker" => tr!("Use Docker without sudo"),
+            "libvirt" | "libvirtd" => tr!("Manage virtual machines"),
+            "kvm" => tr!("Hardware virtualization (KVM)"),
+            "sambashare" => tr!("Share folders on the network (Samba)"),
+            "netdev" => tr!("Network configuration"),
+            "bluetooth" => tr!("Bluetooth access"),
+            "storage" | "disk" => tr!("Direct access to disks"),
+            "users" => tr!("System users"),
+            "games" => tr!("Games installed for everyone"),
+            "vboxusers" => tr!("Use VirtualBox"),
+            "wireshark" => tr!("Capture network traffic"),
+            "dip" => tr!("Dial-up connections"),
+            _ if self.system => tr!("System group"),
             _ => "",
         }
     }
@@ -79,6 +88,20 @@ pub struct Accounts {
     pub groups: Vec<Group>,
 }
 
+impl Accounts {
+    /// The group that gives administrator rights on this distribution.
+    pub fn admin_group(&self) -> Option<&str> {
+        ["sudo", "wheel", "admin"]
+            .into_iter()
+            .find(|n| self.groups.iter().any(|g| g.name == *n))
+    }
+
+    /// Groups that are some user's primary group cannot be deleted.
+    pub fn is_primary_group(&self, group: &str) -> bool {
+        self.users.iter().any(|u| u.primary_group == group)
+    }
+}
+
 fn is_admin_group(g: &str) -> bool {
     matches!(g, "sudo" | "wheel" | "admin")
 }
@@ -87,10 +110,278 @@ pub fn load() -> Result<Accounts, String> {
     if crate::demo::enabled() {
         return Ok(crate::demo::accounts());
     }
-    let passwd = fs::read_to_string("/etc/passwd")
-        .map_err(|e| format!("Impossibile leggere /etc/passwd: {e}"))?;
+    let passwd =
+        fs::read_to_string("/etc/passwd").map_err(|e| tr!("Cannot read /etc/passwd: {}", e))?;
     let group = fs::read_to_string("/etc/group").unwrap_or_default();
-    Ok(parse(&passwd, &group, &login_defs_uid_min()))
+    let mut a = parse(&passwd, &group, &login_defs_uid_min());
+    let locked = locked_users();
+    for u in &mut a.users {
+        if locked.contains(&u.name) {
+            u.disabled = true;
+            u.can_login = false;
+        }
+    }
+    Ok(a)
+}
+
+/// UID of the person running WinPan.
+pub fn current_uid() -> Option<u32> {
+    let status = fs::read_to_string("/proc/self/status").ok()?;
+    status
+        .lines()
+        .find_map(|l| l.strip_prefix("Uid:"))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Locked accounts. /etc/shadow is readable only by root, so ask AccountsService
+/// (present on GNOME, KDE, Cinnamon, …); without it every account shows as enabled.
+fn locked_users() -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    if let Ok(shadow) = fs::read_to_string("/etc/shadow") {
+        for l in shadow.lines() {
+            let f: Vec<&str> = l.split(':').collect();
+            let locked_pw = f
+                .get(1)
+                .is_some_and(|p| p.starts_with('!') && *p != "!" && *p != "!*");
+            let expired = f.get(7).is_some_and(|e| *e == "1");
+            if locked_pw || expired {
+                out.insert(f[0].to_string());
+            }
+        }
+        return out;
+    }
+    let _ = zbus::block_on(async {
+        let conn = zbus::Connection::system().await?;
+        let reply = conn
+            .call_method(
+                Some("org.freedesktop.Accounts"),
+                "/org/freedesktop/Accounts",
+                Some("org.freedesktop.Accounts"),
+                "ListCachedUsers",
+                &(),
+            )
+            .await?;
+        let paths: Vec<zbus::OwnedObjectPath> = reply.body().deserialize()?;
+        for p in paths {
+            let get = |prop: &'static str| {
+                let conn = &conn;
+                let p = &p;
+                async move {
+                    let r = conn
+                        .call_method(
+                            Some("org.freedesktop.Accounts"),
+                            p.as_str(),
+                            Some("org.freedesktop.DBus.Properties"),
+                            "Get",
+                            &("org.freedesktop.Accounts.User", prop),
+                        )
+                        .await?;
+                    r.body().deserialize::<zbus::OwnedVariant>()
+                }
+            };
+            let locked = get("Locked")
+                .await
+                .ok()
+                .and_then(|v| bool::try_from(&*v).ok());
+            let name = get("UserName")
+                .await
+                .ok()
+                .and_then(|v| <&str>::try_from(&*v).ok().map(str::to_string));
+            if let (Some(true), Some(n)) = (locked, name) {
+                out.insert(n);
+            }
+        }
+        Ok::<(), zbus::Error>(())
+    });
+    out
+}
+
+// ------------------------------------------------------------------ changes
+
+/// One change to accounts. Several are applied together, with a single password prompt.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Op {
+    CreateUser {
+        name: String,
+        full_name: String,
+        admin_group: Option<String>,
+    },
+    DeleteUser {
+        name: String,
+        remove_home: bool,
+    },
+    SetFullName {
+        name: String,
+        full_name: String,
+    },
+    /// Sets the password; it is passed on standard input, never on the command line.
+    SetPassword {
+        name: String,
+        password: String,
+    },
+    SetEnabled {
+        name: String,
+        enabled: bool,
+    },
+    AddToGroup {
+        user: String,
+        group: String,
+    },
+    RemoveFromGroup {
+        user: String,
+        group: String,
+    },
+    CreateGroup {
+        name: String,
+    },
+    DeleteGroup {
+        name: String,
+    },
+}
+
+/// Names the tools accept: lowercase letter or _, then letters, digits, _ and -.
+pub fn valid_name(name: &str) -> bool {
+    let mut c = name.chars();
+    name.len() <= 32
+        && c.next().is_some_and(|f| f.is_ascii_lowercase() || f == '_')
+        && c.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' || ch == '-')
+}
+
+/// Full names go in a ':'-separated file with ',' sub-fields.
+pub fn valid_full_name(s: &str) -> bool {
+    !s.contains([':', ',', '\n', '='])
+}
+
+fn quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// The shell commands for a list of changes, and what goes on standard input.
+pub fn script(ops: &[Op]) -> (String, String) {
+    let mut lines = vec!["set -e".to_string()];
+    let mut stdin = String::new();
+    let shell = ["/bin/bash", "/usr/bin/bash", "/bin/sh"]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).exists())
+        .unwrap_or("/bin/sh");
+    for op in ops {
+        let q = quote;
+        lines.push(match op {
+            Op::CreateUser {
+                name,
+                full_name,
+                admin_group,
+            } => {
+                let mut l = format!(
+                    "useradd -m -s {} -c {} -- {}",
+                    q(shell),
+                    q(full_name),
+                    q(name)
+                );
+                if let Some(g) = admin_group {
+                    l.push_str(&format!("\ngpasswd -a {} {} >/dev/null", q(name), q(g)));
+                }
+                l
+            }
+            Op::DeleteUser { name, remove_home } => format!(
+                "userdel {}-- {}",
+                if *remove_home { "-r " } else { "" },
+                q(name)
+            ),
+            Op::SetFullName { name, full_name } => {
+                format!("usermod -c {} -- {}", q(full_name), q(name))
+            }
+            Op::SetPassword { name, password } => {
+                stdin.push_str(&format!("{name}:{password}\n"));
+                continue;
+            }
+            // Lock the password and expire the account (this also stops SSH keys).
+            Op::SetEnabled {
+                name,
+                enabled: false,
+            } => format!("usermod -L -e 1 -- {}", q(name)),
+            Op::SetEnabled {
+                name,
+                enabled: true,
+            } => format!("usermod -U -e '' -- {}", q(name)),
+            Op::AddToGroup { user, group } => {
+                format!("gpasswd -a {} {} >/dev/null", q(user), q(group))
+            }
+            Op::RemoveFromGroup { user, group } => {
+                format!("gpasswd -d {} {} >/dev/null", q(user), q(group))
+            }
+            Op::CreateGroup { name } => format!("groupadd -- {}", q(name)),
+            Op::DeleteGroup { name } => format!("groupdel -- {}", q(name)),
+        });
+    }
+    if !stdin.is_empty() {
+        lines.push("chpasswd".into());
+    }
+    (lines.join("\n"), stdin)
+}
+
+/// Applies the changes as administrator. The desktop asks for the password once.
+pub fn apply(ops: &[Op]) -> Result<(), String> {
+    if ops.is_empty() {
+        return Ok(());
+    }
+    if crate::demo::enabled() {
+        return Err(tr!("Demo mode: the changes were not applied.").into());
+    }
+    let (script, stdin) = script(ops);
+    let as_root = current_uid() == Some(0);
+    let mut cmd = if as_root {
+        std::process::Command::new("/bin/sh")
+    } else {
+        let mut c = std::process::Command::new("pkexec");
+        c.arg("/bin/sh");
+        c
+    };
+    cmd.arg("-c")
+        .arg(&script)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            tr!("pkexec is not installed: it is needed to ask for the administrator password.")
+                .to_string()
+        } else {
+            tr!("Cannot run {}: {}", "pkexec", e)
+        }
+    })?;
+    if let Some(mut si) = child.stdin.take() {
+        use std::io::Write;
+        let _ = si.write_all(stdin.as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    // pkexec: 126 = dialog dismissed, 127 = not authorized.
+    let hint = match out.status.code() {
+        Some(126) | Some(127) if !as_root => {
+            tr!("Authorization denied or cancelled: the administrator password is required.")
+        }
+        _ if err.contains("currently used by process")
+            || err.contains("is currently logged in") =>
+        {
+            tr!("The user is signed in right now: sign them out first.")
+        }
+        _ if err.contains("already exists") => tr!("That name is already in use."),
+        _ if err.contains("primary group") => {
+            tr!("The group is the main group of a user and cannot be deleted.")
+        }
+        _ if err.contains("BAD PASSWORD") || err.contains("chpasswd") => {
+            tr!("The password was not accepted by the system rules.")
+        }
+        _ => tr!("The operation failed."),
+    };
+    Err(tr!("{}\n\nTechnical details: {}", hint, err))
 }
 
 fn login_defs_uid_min() -> (u32, u32) {
@@ -197,7 +488,7 @@ pub fn open_settings() -> Result<(), String> {
             return Ok(());
         }
     }
-    Err("Non ho trovato le impostazioni degli account di questo desktop.".into())
+    Err(tr!("Could not find the account settings of this desktop.").into())
 }
 
 #[cfg(test)]
@@ -205,19 +496,58 @@ mod tests {
     use super::*;
 
     #[test]
+    fn checks_names_like_useradd() {
+        assert!(valid_name("anna"));
+        assert!(valid_name("_svc-1"));
+        assert!(!valid_name("Anna"));
+        assert!(!valid_name("1anna"));
+        assert!(!valid_name("anna;rm"));
+        assert!(!valid_name(""));
+        assert!(valid_full_name("Anna Rossi"));
+        assert!(!valid_full_name("a:b"));
+    }
+
+    #[test]
+    fn builds_a_safe_script() {
+        let (script, stdin) = script(&[
+            Op::CreateUser {
+                name: "anna".into(),
+                full_name: "Anna D'Amico".into(),
+                admin_group: Some("sudo".into()),
+            },
+            Op::SetPassword {
+                name: "anna".into(),
+                password: "s3cret 'x'".into(),
+            },
+            Op::RemoveFromGroup {
+                user: "anna".into(),
+                group: "docker".into(),
+            },
+        ]);
+        assert!(script.starts_with("set -e\n"));
+        assert!(script.contains("-c 'Anna D'\\''Amico' -- 'anna'"));
+        assert!(script.contains("gpasswd -a 'anna' 'sudo'"));
+        assert!(script.contains("gpasswd -d 'anna' 'docker'"));
+        assert!(script.ends_with("\nchpasswd"));
+        // The password never appears in the command line.
+        assert!(!script.contains("s3cret"));
+        assert_eq!(stdin, "anna:s3cret 'x'\n");
+    }
+
+    #[test]
     fn classifies_users_like_windows() {
-        let passwd = "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nmanuel:x:1000:1000:Manuel,,,:/home/manuel:/bin/bash\nospite:x:1001:1001::/home/ospite:/bin/bash\n";
-        let group = "root:x:0:\nsudo:x:27:manuel\nmanuel:x:1000:\nospite:x:1001:\ndocker:x:999:manuel,ospite\n";
+        let passwd = "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nmanuel:x:1000:1000:Manuel,,,:/home/manuel:/bin/bash\nguest:x:1001:1001::/home/guest:/bin/bash\n";
+        let group = "root:x:0:\nsudo:x:27:manuel\nmanuel:x:1000:\nguest:x:1001:\ndocker:x:999:manuel,guest\n";
         let a = parse(passwd, group, &(1000, 60000));
         let m = a.users.iter().find(|u| u.name == "manuel").unwrap();
         assert_eq!(m.full_name, "Manuel");
-        assert_eq!(m.account_type(), "Amministratore");
+        assert_eq!(m.account_type(), "Administrator");
         assert!(m.groups.contains(&"docker".to_string()));
-        let o = a.users.iter().find(|u| u.name == "ospite").unwrap();
-        assert_eq!(o.account_type(), "Utente standard");
+        let o = a.users.iter().find(|u| u.name == "guest").unwrap();
+        assert_eq!(o.account_type(), "Standard user");
         let d = a.users.iter().find(|u| u.name == "daemon").unwrap();
         assert!(d.system && !d.can_login);
         let docker = a.groups.iter().find(|g| g.name == "docker").unwrap();
-        assert_eq!(docker.description(), "Usare Docker senza sudo");
+        assert_eq!(docker.description(), "Use Docker without sudo");
     }
 }

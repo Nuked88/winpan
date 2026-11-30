@@ -1,4 +1,4 @@
-//! "Visualizzatore eventi": entries from the systemd journal via `journalctl -o json`.
+//! "Event Viewer": entries from the systemd journal via `journalctl -o json`.
 
 use crate::util::run;
 use chrono::{Local, TimeZone};
@@ -19,10 +19,10 @@ pub enum Log {
 impl Log {
     pub fn label(self) -> &'static str {
         match self {
-            Log::System => "Sistema",
+            Log::System => tr!("System"),
             Log::Kernel => "Kernel",
-            Log::CurrentBoot => "Avvio corrente",
-            Log::User => "Applicazioni (utente)",
+            Log::CurrentBoot => tr!("Current boot"),
+            Log::User => tr!("Applications (user)"),
         }
     }
 }
@@ -58,11 +58,11 @@ impl Level {
 
     pub fn label(self) -> &'static str {
         match self {
-            Level::Critical => "Critico",
-            Level::Error => "Errore",
-            Level::Warning => "Avviso",
-            Level::Information => "Informazioni",
-            Level::Verbose => "Dettagli",
+            Level::Critical => tr!("Critical"),
+            Level::Error => tr!("Error"),
+            Level::Warning => tr!("Warning"),
+            Level::Information => tr!("Information"),
+            Level::Verbose => tr!("Verbose"),
         }
     }
 
@@ -109,10 +109,10 @@ impl Since {
 
     pub fn label(self) -> &'static str {
         match self {
-            Since::Hour => "Ultima ora",
-            Since::Day => "Ultime 24 ore",
-            Since::Week => "Ultimi 7 giorni",
-            Since::All => "In qualsiasi momento",
+            Since::Hour => tr!("Last hour"),
+            Since::Day => tr!("Last 24 hours"),
+            Since::Week => tr!("Last 7 days"),
+            Since::All => tr!("Any time"),
         }
     }
 

@@ -256,7 +256,7 @@ fn update(s: &mut Snapshot, prev: &Raw, now: &Raw, secs: f32) {
     s.samples += 1;
 }
 
-/// "1,2 MB/s"
+/// "1.2 MB/s"
 pub fn rate_label(bytes_per_sec: f32) -> String {
     format!("{}/s", crate::util::human_size(bytes_per_sec as u64))
 }

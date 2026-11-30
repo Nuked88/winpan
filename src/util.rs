@@ -13,11 +13,11 @@ pub fn read_attr(path: impl AsRef<Path>) -> Option<String> {
     if s.is_empty() { None } else { Some(s) }
 }
 
-/// Human readable size, Windows style ("476,94 GB").
+/// Human readable size, Windows style ("476.94 GB").
 pub fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 6] = ["byte", "KB", "MB", "GB", "TB", "PB"];
     if bytes < 1024 {
-        return format!("{bytes} byte");
+        return tr!("{} bytes", bytes);
     }
     let mut v = bytes as f64;
     let mut i = 0;
@@ -25,7 +25,7 @@ pub fn human_size(bytes: u64) -> String {
         v /= 1024.0;
         i += 1;
     }
-    format!("{:.2} {}", v, UNITS[i]).replace('.', ",")
+    crate::i18n::decimals(format!("{:.2} {}", v, UNITS[i]))
 }
 
 /// Runs a command and returns stdout, or a readable error.
@@ -33,11 +33,11 @@ pub fn run(cmd: &str, args: &[&str]) -> Result<String, String> {
     let out = Command::new(cmd)
         .args(args)
         .output()
-        .map_err(|e| format!("Impossibile eseguire {cmd}: {e}"))?;
+        .map_err(|e| tr!("Cannot run {}: {}", cmd, e))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(if err.is_empty() {
-            format!("{cmd} è terminato con {}", out.status)
+            tr!("{} exited with {}", cmd, out.status)
         } else {
             err
         });
@@ -84,7 +84,7 @@ impl<T: Send + 'static> Task<T> {
             Err(mpsc::TryRecvError::Empty) => None,
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.rx = None;
-                Some(Err("Operazione interrotta".into()))
+                Some(Err(tr!("Operation interrupted").into()))
             }
         }
     }
@@ -149,10 +149,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sizes_use_windows_units_and_comma() {
-        assert_eq!(human_size(512), "512 byte");
-        assert_eq!(human_size(1536), "1,50 KB");
-        assert_eq!(human_size(512_110_190_592), "476,94 GB");
+    fn sizes_use_windows_units() {
+        assert_eq!(human_size(512), "512 bytes");
+        assert_eq!(human_size(1536), "1.50 KB");
+        assert_eq!(human_size(512_110_190_592), "476.94 GB");
     }
 
     #[test]

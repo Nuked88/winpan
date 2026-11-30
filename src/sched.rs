@@ -1,4 +1,4 @@
-//! "Utilità di pianificazione": systemd timers (system and user) and cron jobs.
+//! "Task Scheduler": systemd timers (system and user) and cron jobs.
 
 use crate::util::run;
 use std::fs;
@@ -13,8 +13,8 @@ pub enum Kind {
 impl Kind {
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Timer => "Timer di sistema",
-            Kind::UserTimer => "Timer utente",
+            Kind::Timer => tr!("System timer"),
+            Kind::UserTimer => tr!("User timer"),
             Kind::Cron => "Cron",
         }
     }
@@ -40,9 +40,9 @@ pub struct Job {
 impl Job {
     pub fn status(&self) -> &'static str {
         if self.enabled {
-            "Pronto"
+            tr!("Ready")
         } else {
-            "Disabilitato"
+            tr!("Disabled")
         }
     }
 }
@@ -175,11 +175,11 @@ pub fn describe_timer(calendar: &str, monotonic: &str) -> String {
         if let Some((k, v)) = first.split_once('=') {
             let v = v.trim();
             parts.push(match k.trim() {
-                "OnBootUSec" => format!("{v} dopo l'avvio"),
-                "OnStartupUSec" => format!("{v} dopo l'avvio del gestore"),
-                "OnUnitActiveUSec" => format!("Ogni {v}"),
-                "OnUnitInactiveUSec" => format!("{v} dopo l'ultima esecuzione"),
-                "OnActiveUSec" => format!("{v} dopo l'attivazione"),
+                "OnBootUSec" => tr!("{} after boot", v),
+                "OnStartupUSec" => tr!("{} after the service manager started", v),
+                "OnUnitActiveUSec" => tr!("Every {}", v),
+                "OnUnitInactiveUSec" => tr!("{} after the last run", v),
+                "OnActiveUSec" => tr!("{} after activation", v),
                 other => format!("{other}={v}"),
             });
         }
@@ -193,23 +193,23 @@ pub fn describe_timer(calendar: &str, monotonic: &str) -> String {
 
 fn describe_calendar(v: &str) -> String {
     match v {
-        "minutely" | "*-*-* *:*:00" => "Ogni minuto".into(),
-        "hourly" | "*-*-* *:00:00" => "Ogni ora".into(),
-        "daily" | "*-*-* 00:00:00" => "Ogni giorno a mezzanotte".into(),
-        "weekly" | "Mon *-*-* 00:00:00" => "Ogni settimana (lunedì)".into(),
-        "monthly" | "*-*-01 00:00:00" => "Ogni mese (giorno 1)".into(),
-        "yearly" | "annually" | "*-01-01 00:00:00" => "Ogni anno".into(),
-        "quarterly" => "Ogni trimestre".into(),
+        "minutely" | "*-*-* *:*:00" => tr!("Every minute").into(),
+        "hourly" | "*-*-* *:00:00" => tr!("Every hour").into(),
+        "daily" | "*-*-* 00:00:00" => tr!("Every day at midnight").into(),
+        "weekly" | "Mon *-*-* 00:00:00" => tr!("Every week (Monday)").into(),
+        "monthly" | "*-*-01 00:00:00" => tr!("Every month (day 1)").into(),
+        "yearly" | "annually" | "*-01-01 00:00:00" => tr!("Every year").into(),
+        "quarterly" => tr!("Every quarter").into(),
         _ => {
             // "*-*-* 06,18:00:00" or "*-*-* 03:10:00"
             if let Some(time) = v.strip_prefix("*-*-* ") {
                 let hm: Vec<&str> = time.split(':').collect();
                 if hm.len() >= 2 && !hm[0].contains(['*', '/']) && !hm[1].contains(['*', '/', ','])
                 {
-                    return format!("Ogni giorno alle {}:{}", hm[0], hm[1]);
+                    return tr!("Every day at {}:{}", hm[0], hm[1]);
                 }
             }
-            format!("Calendario: {v}")
+            tr!("Calendar: {}", v)
         }
     }
 }
@@ -235,10 +235,10 @@ fn cron_jobs() -> Vec<Job> {
         jobs.extend(parse_crontab(&text, false, "crontab -l", &me));
     }
     for (dir, label) in [
-        ("/etc/cron.hourly", "Ogni ora"),
-        ("/etc/cron.daily", "Ogni giorno"),
-        ("/etc/cron.weekly", "Ogni settimana"),
-        ("/etc/cron.monthly", "Ogni mese"),
+        ("/etc/cron.hourly", tr!("Every hour")),
+        ("/etc/cron.daily", tr!("Every day")),
+        ("/etc/cron.weekly", tr!("Every week")),
+        ("/etc/cron.monthly", tr!("Every month")),
     ] {
         if let Ok(rd) = fs::read_dir(dir) {
             let mut names: Vec<String> = rd
@@ -251,7 +251,7 @@ fn cron_jobs() -> Vec<Job> {
                 jobs.push(Job {
                     kind: Kind::Cron,
                     name: n.clone(),
-                    description: format!("Script in {dir}"),
+                    description: tr!("Scripts in {}", dir),
                     trigger: label.into(),
                     next: "—".into(),
                     last: "—".into(),
@@ -324,12 +324,12 @@ pub fn parse_crontab(text: &str, system: bool, source: &str, default_user: &str)
 
 pub fn describe_cron(spec: &str) -> String {
     match spec {
-        "@reboot" => return "All'avvio del computer".into(),
-        "@hourly" => return "Ogni ora".into(),
-        "@daily" | "@midnight" => return "Ogni giorno a mezzanotte".into(),
-        "@weekly" => return "Ogni settimana".into(),
-        "@monthly" => return "Ogni mese".into(),
-        "@yearly" | "@annually" => return "Ogni anno".into(),
+        "@reboot" => return tr!("When the computer starts").into(),
+        "@hourly" => return tr!("Every hour").into(),
+        "@daily" | "@midnight" => return tr!("Every day at midnight").into(),
+        "@weekly" => return tr!("Every week").into(),
+        "@monthly" => return tr!("Every month").into(),
+        "@yearly" | "@annually" => return tr!("Every year").into(),
         _ => {}
     }
     let f: Vec<&str> = spec.split_whitespace().collect();
@@ -338,31 +338,32 @@ pub fn describe_cron(spec: &str) -> String {
     }
     let num = |s: &str| s.parse::<u32>().ok();
     match (f[0], f[1], f[2], f[3], f[4]) {
-        ("*", "*", "*", "*", "*") => "Ogni minuto".into(),
-        (m, "*", "*", "*", "*") if m.starts_with("*/") => format!("Ogni {} minuti", &m[2..]),
-        (m, "*", "*", "*", "*") if num(m).is_some() => format!("Ogni ora al minuto {m}"),
+        ("*", "*", "*", "*", "*") => tr!("Every minute").into(),
+        (m, "*", "*", "*", "*") if m.starts_with("*/") => tr!("Every {} minutes", &m[2..]),
+        (m, "*", "*", "*", "*") if num(m).is_some() => tr!("Every hour at minute {}", m),
         (m, h, "*", "*", "*") if num(m).is_some() && num(h).is_some() => {
-            format!(
-                "Ogni giorno alle {:02}:{:02}",
-                num(h).unwrap(),
-                num(m).unwrap()
+            tr!(
+                "Every day at {}:{}",
+                format!("{:02}", num(h).unwrap()),
+                format!("{:02}", num(m).unwrap())
             )
         }
         (m, h, "*", "*", d) if num(m).is_some() && num(h).is_some() => {
             let day = match d {
-                "0" | "7" => "domenica",
-                "1" => "lunedì",
-                "2" => "martedì",
-                "3" => "mercoledì",
-                "4" => "giovedì",
-                "5" => "venerdì",
-                "6" => "sabato",
+                "0" | "7" => tr!("Sunday"),
+                "1" => tr!("Monday"),
+                "2" => tr!("Tuesday"),
+                "3" => tr!("Wednesday"),
+                "4" => tr!("Thursday"),
+                "5" => tr!("Friday"),
+                "6" => tr!("Saturday"),
                 other => other,
             };
-            format!(
-                "Ogni {day} alle {:02}:{:02}",
-                num(h).unwrap(),
-                num(m).unwrap()
+            tr!(
+                "Every {} at {}:{}",
+                day,
+                format!("{:02}", num(h).unwrap()),
+                format!("{:02}", num(m).unwrap())
             )
         }
         _ => format!("Cron: {spec}"),
@@ -374,18 +375,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn describes_schedules_in_italian() {
-        assert_eq!(describe_cron("30 3 * * *"), "Ogni giorno alle 03:30");
-        assert_eq!(describe_cron("*/5 * * * *"), "Ogni 5 minuti");
-        assert_eq!(describe_cron("0 9 * * 1"), "Ogni lunedì alle 09:00");
-        assert_eq!(describe_cron("@reboot"), "All'avvio del computer");
+    fn describes_schedules_in_words() {
+        assert_eq!(describe_cron("30 3 * * *"), "Every day at 03:30");
+        assert_eq!(describe_cron("*/5 * * * *"), "Every 5 minutes");
+        assert_eq!(describe_cron("0 9 * * 1"), "Every Monday at 09:00");
+        assert_eq!(describe_cron("@reboot"), "When the computer starts");
         assert_eq!(
             describe_timer("{ OnCalendar=daily ; next_elapse=x }", ""),
-            "Ogni giorno a mezzanotte"
+            "Every day at midnight"
         );
         assert_eq!(
             describe_timer("", "{ OnBootUSec=15min ; next_elapse=x }"),
-            "15min dopo l'avvio"
+            "15min after boot"
         );
     }
 
@@ -396,7 +397,7 @@ mod tests {
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].name, "backup.sh");
         assert_eq!(jobs[0].user, "root");
-        assert_eq!(jobs[0].trigger, "Ogni giorno alle 02:30");
+        assert_eq!(jobs[0].trigger, "Every day at 02:30");
     }
 
     #[test]
@@ -404,7 +405,7 @@ mod tests {
         let out = "Id=fstrim.timer\nDescription=Discard unused blocks once a week\nUnit=fstrim.service\nNextElapseUSecRealtime=Mon 2026-12-07 00:46:38 CET\nLastTriggerUSec=n/a\nTimersCalendar={ OnCalendar=weekly ; next_elapse=Mon 2026-12-07 }\nTimersMonotonic=\nUnitFileState=enabled\n\nId=apt-daily.timer\nUnit=apt-daily.service\nUnitFileState=disabled\n";
         let jobs = parse_show(out, Kind::Timer);
         assert_eq!(jobs.len(), 2);
-        assert_eq!(jobs[0].trigger, "Ogni settimana (lunedì)");
+        assert_eq!(jobs[0].trigger, "Every week (Monday)");
         assert_eq!(jobs[0].last, "—");
         assert!(jobs[0].enabled);
         assert!(!jobs[1].enabled);

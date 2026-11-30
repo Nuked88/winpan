@@ -1,16 +1,16 @@
 //! Per-screen commands. Each page lists what it can do once; the toolbar, the
-//! "Azione"/"Visualizza" menus and the "Azioni" pane are all built from that list,
+//! "Action"/"View" menus and the "Actions" pane are all built from that list,
 //! so the three always agree (as in the Windows MMC).
 
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Scope {
-    /// Applies to the whole page ("Aggiorna", "Rileva modifiche hardware").
+    /// Applies to the whole page ("Refresh", "Scan for hardware changes").
     Page,
-    /// Applies to the selected item ("Avvia", "Proprietà").
+    /// Applies to the selected item ("Start", "Properties").
     Item,
-    /// A view option (checkbox or radio in "Visualizza").
+    /// A view option (checkbox or radio in "View").
     View,
 }
 
@@ -38,6 +38,12 @@ pub(super) enum Cmd {
     JobEvents,
     UserSettings,
     UserShowSystem,
+    UserNew,
+    UserPassword,
+    UserEnable(bool),
+    UserDelete,
+    GroupNew,
+    GroupDelete,
     ShareOpen,
     ShareCopyPath,
     PerfPause,
@@ -94,12 +100,12 @@ impl WinPanApp {
     /// Everything the current page can do, in display order.
     pub(super) fn acts(&self) -> Vec<Act> {
         use Scope::*;
-        let mut v = vec![act(Page, Cmd::Refresh, "⟳", IC_GREEN, "Aggiorna").key("F5")];
+        let mut v = vec![act(Page, Cmd::Refresh, "⟳", IC_GREEN, tr!("Refresh")).key("F5")];
         let props = |enabled: bool| {
-            act(Item, Cmd::Props, "📝", IC_GRAY, "Proprietà")
+            act(Item, Cmd::Props, "📝", IC_GRAY, tr!("Properties"))
                 .tb()
                 .on(enabled)
-                .key("Invio")
+                .key(tr!("Enter"))
         };
         match self.node {
             Node::Devices => {
@@ -109,7 +115,7 @@ impl WinPanApp {
                         Cmd::DevScan,
                         "🔍",
                         IC_BLUE,
-                        "Rileva modifiche hardware",
+                        tr!("Scan for hardware changes"),
                     )
                     .tb()
                     .on(!self.devices_task.busy()),
@@ -121,13 +127,13 @@ impl WinPanApp {
                         Cmd::DevHighlight,
                         "✨",
                         IC_YELLOW,
-                        "Evidenzia le modifiche",
+                        tr!("Highlight changes"),
                     )
                     .tb()
                     .check(self.dev_highlight),
                 );
                 v.push(
-                    act(View, Cmd::DevAuto, "⏱", IC_TEAL, "Rilevamento automatico")
+                    act(View, Cmd::DevAuto, "⏱", IC_TEAL, tr!("Automatic detection"))
                         .tb()
                         .check(self.dev_autoscan),
                 );
@@ -137,7 +143,7 @@ impl WinPanApp {
                         Cmd::DevGroup(DevGroup::ByType),
                         "🗂",
                         IC_GRAY,
-                        "Dispositivi per tipo",
+                        tr!("Devices by type"),
                     )
                     .check(self.dev_group == DevGroup::ByType),
                 );
@@ -147,7 +153,7 @@ impl WinPanApp {
                         Cmd::DevGroup(DevGroup::ByConnection),
                         "🔌",
                         IC_GRAY,
-                        "Dispositivi per connessione",
+                        tr!("Devices by connection"),
                     )
                     .check(self.dev_group == DevGroup::ByConnection),
                 );
@@ -160,19 +166,25 @@ impl WinPanApp {
                 let has = svc.is_some() && !busy;
                 v.push(props(svc.is_some()));
                 v.push(
-                    act(Item, Cmd::Svc(Action::Start), "▶", IC_GREEN, "Avvia")
+                    act(Item, Cmd::Svc(Action::Start), "▶", IC_GREEN, tr!("Start"))
                         .tb()
                         .on(has && !running),
                 );
                 v.push(
-                    act(Item, Cmd::Svc(Action::Stop), "⏹", IC_RED, "Arresta")
+                    act(Item, Cmd::Svc(Action::Stop), "⏹", IC_RED, tr!("Stop"))
                         .tb()
                         .on(has && running),
                 );
                 v.push(
-                    act(Item, Cmd::Svc(Action::Restart), "🔄", IC_BLUE, "Riavvia")
-                        .tb()
-                        .on(has && running),
+                    act(
+                        Item,
+                        Cmd::Svc(Action::Restart),
+                        "🔄",
+                        IC_BLUE,
+                        tr!("Restart"),
+                    )
+                    .tb()
+                    .on(has && running),
                 );
                 v.push(
                     act(
@@ -180,7 +192,7 @@ impl WinPanApp {
                         Cmd::Svc(Action::Enable),
                         "⏩",
                         IC_GREEN,
-                        "Avvio automatico",
+                        tr!("Start automatically"),
                     )
                     .on(has && !enabled),
                 );
@@ -190,32 +202,35 @@ impl WinPanApp {
                         Cmd::Svc(Action::Disable),
                         "🚫",
                         IC_GRAY,
-                        "Disabilita avvio automatico",
+                        tr!("Disable automatic start"),
                     )
                     .on(has && enabled),
                 );
                 v.push(
-                    act(Item, Cmd::SvcEvents, "📋", IC_ORANGE, "Visualizza eventi")
+                    act(Item, Cmd::SvcEvents, "📋", IC_ORANGE, tr!("View events"))
                         .on(svc.is_some()),
                 );
                 v.push(
-                    act(
-                        View,
-                        Cmd::SvcExtended,
-                        "🗔",
-                        IC_GRAY,
-                        "Visualizzazione estesa",
-                    )
-                    .check(self.svc_extended),
+                    act(View, Cmd::SvcExtended, "🗔", IC_GRAY, tr!("Extended view"))
+                        .check(self.svc_extended),
                 );
             }
             Node::EventLog(_) => {
                 let ev = self.selected_event();
-                v.push(act(Page, Cmd::EvOnlyErrors, "❌", IC_RED, "Mostra solo errori").tb());
-                v.push(act(Page, Cmd::EvClearFilter, "✖", IC_GRAY, "Cancella filtro").tb());
+                v.push(
+                    act(
+                        Page,
+                        Cmd::EvOnlyErrors,
+                        "❌",
+                        IC_RED,
+                        tr!("Show errors only"),
+                    )
+                    .tb(),
+                );
+                v.push(act(Page, Cmd::EvClearFilter, "✖", IC_GRAY, tr!("Clear filter")).tb());
                 v.push(props(ev.is_some()));
                 v.push(
-                    act(Item, Cmd::EvCopy, "📋", IC_GRAY, "Copia dettagli")
+                    act(Item, Cmd::EvCopy, "📋", IC_GRAY, tr!("Copy details"))
                         .tb()
                         .on(ev.is_some())
                         .key("Ctrl+C"),
@@ -226,12 +241,12 @@ impl WinPanApp {
                         Cmd::EvSameUnit,
                         "🔎",
                         IC_BLUE,
-                        "Solo eventi di questa unità",
+                        tr!("Only events of this unit"),
                     )
                     .on(ev.is_some_and(|e| !e.unit.is_empty())),
                 );
                 v.push(
-                    act(View, Cmd::EvPreview, "🗖", IC_GRAY, "Riquadro di anteprima")
+                    act(View, Cmd::EvPreview, "🗖", IC_GRAY, tr!("Preview pane"))
                         .tb()
                         .check(self.ev_preview),
                 );
@@ -246,18 +261,18 @@ impl WinPanApp {
                         Cmd::DiskOpen,
                         "📂",
                         IC_YELLOW,
-                        "Apri nel file manager",
+                        tr!("Open in the file manager"),
                     )
                     .tb()
                     .on(mounted),
                 );
                 v.push(
-                    act(View, Cmd::DiskList, "☰", IC_GRAY, "Elenco volumi")
+                    act(View, Cmd::DiskList, "☰", IC_GRAY, tr!("Volume list"))
                         .tb()
                         .check(self.disk_show_list),
                 );
                 v.push(
-                    act(View, Cmd::DiskMap, "▦", IC_PURPLE, "Mappa dei dischi")
+                    act(View, Cmd::DiskMap, "▦", IC_PURPLE, tr!("Disk map"))
                         .tb()
                         .check(self.disk_show_map),
                 );
@@ -267,17 +282,17 @@ impl WinPanApp {
                 let timer = job.is_some_and(|j| j.kind != sched::Kind::Cron);
                 let busy = self.svc_action.busy();
                 v.push(
-                    act(Item, Cmd::JobRun, "▶", IC_GREEN, "Esegui ora")
+                    act(Item, Cmd::JobRun, "▶", IC_GREEN, tr!("Run now"))
                         .tb()
                         .on(timer && !busy),
                 );
                 v.push(
-                    act(Item, Cmd::JobEnable(true), "✔", IC_GREEN, "Abilita")
+                    act(Item, Cmd::JobEnable(true), "✔", IC_GREEN, tr!("Enable"))
                         .tb()
                         .on(timer && !busy && job.is_some_and(|j| !j.enabled)),
                 );
                 v.push(
-                    act(Item, Cmd::JobEnable(false), "🚫", IC_GRAY, "Disabilita")
+                    act(Item, Cmd::JobEnable(false), "🚫", IC_GRAY, tr!("Disable"))
                         .tb()
                         .on(timer && !busy && job.is_some_and(|j| j.enabled)),
                 );
@@ -287,29 +302,96 @@ impl WinPanApp {
                         Cmd::JobEvents,
                         "📋",
                         IC_ORANGE,
-                        "Visualizza cronologia (eventi)",
+                        tr!("View history (events)"),
                     )
                     .on(timer),
                 );
             }
             Node::Users | Node::Groups | Node::LocalUsers => {
-                if self.node != Node::LocalUsers {
-                    let has = match self.node {
-                        Node::Users => self.user_selected.is_some(),
-                        _ => self.group_selected.is_some(),
-                    };
-                    v.push(props(has));
+                let free = !self.acct_task.busy() && self.accounts.is_some();
+                if self.node != Node::Groups {
+                    v.push(
+                        act(Page, Cmd::UserNew, "👤", IC_GREEN, tr!("New user…"))
+                            .tb()
+                            .on(free),
+                    );
                 }
-                v.push(
-                    act(
-                        Page,
-                        Cmd::UserSettings,
-                        "⚙",
-                        IC_BLUE,
-                        "Apri impostazioni account",
-                    )
-                    .tb(),
-                );
+                if self.node != Node::Users {
+                    v.push(
+                        act(Page, Cmd::GroupNew, "👥", IC_TEAL, tr!("New group…"))
+                            .tb()
+                            .on(free),
+                    );
+                }
+                if self.node == Node::Users {
+                    let u = self.selected_user();
+                    let editable = u.is_some_and(|u| !u.system) && free;
+                    let changeable = editable && u.is_some_and(|u| !u.protected());
+                    v.push(props(u.is_some()));
+                    v.push(
+                        act(
+                            Item,
+                            Cmd::UserPassword,
+                            "🔑",
+                            IC_YELLOW,
+                            tr!("Set password…"),
+                        )
+                        .tb()
+                        .on(editable),
+                    );
+                    if u.is_some_and(|u| u.disabled) {
+                        v.push(
+                            act(
+                                Item,
+                                Cmd::UserEnable(true),
+                                "✔",
+                                IC_GREEN,
+                                tr!("Enable account"),
+                            )
+                            .on(changeable),
+                        );
+                    } else {
+                        v.push(
+                            act(
+                                Item,
+                                Cmd::UserEnable(false),
+                                "🚫",
+                                IC_GRAY,
+                                tr!("Disable account"),
+                            )
+                            .on(changeable),
+                        );
+                    }
+                    v.push(
+                        act(Item, Cmd::UserDelete, "✖", IC_RED, tr!("Delete…"))
+                            .tb()
+                            .on(changeable),
+                    );
+                }
+                if self.node == Node::Groups {
+                    let g = self.selected_group();
+                    v.push(props(g.is_some()));
+                    let deletable = free
+                        && g.is_some_and(|g| {
+                            !g.system
+                                && !self
+                                    .accounts
+                                    .as_ref()
+                                    .is_some_and(|a| a.is_primary_group(&g.name))
+                        });
+                    v.push(
+                        act(Item, Cmd::GroupDelete, "✖", IC_RED, tr!("Delete…"))
+                            .tb()
+                            .on(deletable),
+                    );
+                }
+                v.push(act(
+                    Page,
+                    Cmd::UserSettings,
+                    "⚙",
+                    IC_BLUE,
+                    tr!("Open account settings"),
+                ));
                 if self.node != Node::LocalUsers {
                     v.push(
                         act(
@@ -317,7 +399,7 @@ impl WinPanApp {
                             Cmd::UserShowSystem,
                             "🛠",
                             IC_GRAY,
-                            "Mostra account di sistema",
+                            tr!("Show system accounts"),
                         )
                         .tb()
                         .check(self.users_show_system),
@@ -327,7 +409,7 @@ impl WinPanApp {
             Node::Shares => {
                 let share = self.selected_share();
                 v.push(
-                    act(Item, Cmd::ShareOpen, "📂", IC_YELLOW, "Apri cartella")
+                    act(Item, Cmd::ShareOpen, "📂", IC_YELLOW, tr!("Open folder"))
                         .tb()
                         .on(share.is_some()),
                 );
@@ -337,9 +419,9 @@ impl WinPanApp {
                         Cmd::ShareCopyPath,
                         "📋",
                         IC_GRAY,
-                        "Copia percorso di rete",
+                        tr!("Copy network path"),
                     )
-                    .on(share.is_some_and(|s| s.kind == "Rete Windows (SMB)")),
+                    .on(share.is_some_and(|s| s.kind == tr!("Windows network (SMB)"))),
                 );
             }
             Node::Perf => {
@@ -351,13 +433,13 @@ impl WinPanApp {
                         if paused { "▶" } else { "⏸" },
                         IC_BLUE,
                         if paused {
-                            "Riprendi aggiornamento"
+                            tr!("Resume updating")
                         } else {
-                            "Sospendi aggiornamento"
+                            tr!("Pause updating")
                         },
                     )
                     .tb()
-                    .key("Spazio"),
+                    .key(tr!("Space")),
                 );
             }
             _ => {}
@@ -365,12 +447,12 @@ impl WinPanApp {
         v
     }
 
-    /// Title of the "selected item" section in the Azioni pane.
+    /// Title of the "selected item" section in the Actions pane.
     pub(super) fn selection_title(&self) -> Option<String> {
         match self.node {
             Node::Devices => self.selected_device().map(|d| d.name.clone()),
             Node::Services => self.svc_selected.clone(),
-            Node::EventLog(_) => self.selected_event().map(|e| format!("Evento {}", e.time)),
+            Node::EventLog(_) => self.selected_event().map(|e| tr!("Event {}", e.time)),
             Node::DiskMgmt => self.selected_volume().map(|v| v.title()),
             Node::Scheduler => self.selected_job().map(|j| j.name.clone()),
             Node::Users => self.user_selected.clone(),
@@ -386,23 +468,22 @@ impl WinPanApp {
             Cmd::Props => self.open_selected_props(ctx),
             Cmd::DevScan => {
                 self.reload_devices(ctx);
-                self.status = "Ricerca di modifiche hardware…".into();
+                self.status = tr!("Scanning for hardware changes…").into();
             }
             Cmd::DevHighlight => {
                 self.dev_highlight = !self.dev_highlight;
                 self.status = if self.dev_highlight {
-                    "Le modifiche hardware verranno evidenziate".into()
+                    tr!("Hardware changes will be highlighted").into()
                 } else {
-                    "Evidenziazione delle modifiche disattivata".into()
+                    tr!("Change highlighting turned off").into()
                 };
             }
             Cmd::DevAuto => {
                 self.dev_autoscan = !self.dev_autoscan;
                 self.status = if self.dev_autoscan {
-                    "Rilevamento automatico attivo: l'hardware viene controllato ogni 2 secondi"
-                        .into()
+                    tr!("Automatic detection on: hardware is checked every 2 seconds").into()
                 } else {
-                    "Rilevamento automatico disattivato: usa F5 per aggiornare".into()
+                    tr!("Automatic detection off: press F5 to refresh").into()
                 };
             }
             Cmd::DevGroup(g) => self.dev_group = g,
@@ -439,7 +520,7 @@ impl WinPanApp {
                         .collect::<Vec<_>>()
                         .join("\n");
                     ctx.copy_text(text);
-                    self.status = "Dettagli evento copiati negli appunti".into();
+                    self.status = tr!("Event details copied to the clipboard").into();
                 }
             }
             Cmd::EvSameUnit => {
@@ -487,10 +568,50 @@ impl WinPanApp {
             }
             Cmd::UserSettings => {
                 if let Err(e) = users::open_settings() {
-                    self.error_dialog = Some(("Utenti e gruppi locali".into(), e));
+                    self.error_dialog = Some((tr!("Local Users and Groups").into(), e));
                 }
             }
             Cmd::UserShowSystem => self.users_show_system = !self.users_show_system,
+            Cmd::UserNew => {
+                self.acct_dialog = Some(AcctDialog::NewUser {
+                    name: String::new(),
+                    full_name: String::new(),
+                    pw: String::new(),
+                    pw2: String::new(),
+                    admin: false,
+                })
+            }
+            Cmd::UserPassword => {
+                if let Some(u) = self.selected_user().filter(|u| !u.system) {
+                    self.acct_dialog = Some(AcctDialog::Password {
+                        user: u.name.clone(),
+                        pw: String::new(),
+                        pw2: String::new(),
+                    });
+                }
+            }
+            Cmd::UserEnable(on) => self.user_set_enabled(ctx, on),
+            Cmd::UserDelete => {
+                if let Some(u) = self.selected_user().filter(|u| !u.system && !u.protected()) {
+                    self.acct_dialog = Some(AcctDialog::DeleteUser {
+                        user: u.name.clone(),
+                        home: u.home.clone(),
+                        remove_home: false,
+                    });
+                }
+            }
+            Cmd::GroupNew => {
+                self.acct_dialog = Some(AcctDialog::NewGroup {
+                    name: String::new(),
+                })
+            }
+            Cmd::GroupDelete => {
+                if let Some(g) = self.selected_group().filter(|g| !g.system) {
+                    self.acct_dialog = Some(AcctDialog::DeleteGroup {
+                        name: g.name.clone(),
+                    });
+                }
+            }
             Cmd::ShareOpen => {
                 if let Some(p) = self.selected_share().map(|s| s.path.clone()) {
                     self.open_path(&p);
@@ -498,9 +619,12 @@ impl WinPanApp {
             }
             Cmd::ShareCopyPath => {
                 if let Some(s) = self.selected_share() {
-                    let host = self.overview.get("Nome computer").unwrap_or("localhost");
+                    let host = self
+                        .overview
+                        .get(tr!("Computer name"))
+                        .unwrap_or("localhost");
                     let path = format!("\\\\{host}\\{}", s.name);
-                    self.status = format!("Copiato negli appunti: {path}");
+                    self.status = tr!("Copied to the clipboard: {}", path);
                     ctx.copy_text(path);
                 }
             }
@@ -508,9 +632,9 @@ impl WinPanApp {
                 if let Some(s) = &self.perf {
                     let paused = s.toggle_pause();
                     self.status = if paused {
-                        "Aggiornamento sospeso".into()
+                        tr!("Updating paused").into()
                     } else {
-                        "Aggiornamento ripreso".into()
+                        tr!("Updating resumed").into()
                     };
                 }
             }
@@ -519,8 +643,8 @@ impl WinPanApp {
 
     fn open_path(&mut self, path: &str) {
         match open_with_desktop(path) {
-            Ok(()) => self.status = format!("Apertura di {path}…"),
-            Err(e) => self.error_dialog = Some(("Apri".into(), e)),
+            Ok(()) => self.status = tr!("Opening {}…", path),
+            Err(e) => self.error_dialog = Some((tr!("Open").into(), e)),
         }
     }
 }

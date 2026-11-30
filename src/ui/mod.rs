@@ -1,5 +1,5 @@
 //! The main window: console tree on the left, details in the middle,
-//! "Azioni" pane on the right — the classic Windows MMC layout.
+//! "Actions" pane on the right — the classic Windows MMC layout.
 
 mod acts;
 mod page_devices;
@@ -11,6 +11,7 @@ mod page_sched;
 mod page_services;
 mod page_shares;
 mod page_users;
+use page_users::{AcctDialog, GroupProps, UserProps};
 mod widgets;
 
 use acts::{Act, Cmd, Scope};
@@ -19,6 +20,7 @@ use widgets::*;
 use crate::devices::{self, Category, Device};
 use crate::disks::{self, Disk, Segment, Volume};
 use crate::events::{self, Event, Level, Log, Query, Since};
+use crate::i18n::{self, Lang};
 use crate::overview::Overview;
 use crate::services::{self, Action, Details, Service};
 use crate::shares::{self, Share, Shares};
@@ -45,7 +47,7 @@ const ROW_H: f32 = 24.0;
 
 /// How often the device list is re-read while Device Manager is open.
 const DEV_AUTOSCAN: Duration = Duration::from_secs(2);
-/// How long "Nuovo"/"Rimosso" marks stay after a change was first shown.
+/// How long "New"/"Removed" marks stay after a change was first shown.
 const DEV_MARK_FOR: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -70,21 +72,21 @@ enum Node {
 impl Node {
     fn label(self) -> String {
         match self {
-            Node::Root => "Gestione computer (locale)".into(),
-            Node::SystemTools => "Utilità di sistema".into(),
-            Node::Scheduler => "Utilità di pianificazione".into(),
-            Node::EventViewer => "Visualizzatore eventi".into(),
+            Node::Root => tr!("Computer Management (Local)").into(),
+            Node::SystemTools => tr!("System Tools").into(),
+            Node::Scheduler => tr!("Task Scheduler").into(),
+            Node::EventViewer => tr!("Event Viewer").into(),
             Node::EventLog(l) => l.label().into(),
-            Node::Shares => "Cartelle condivise".into(),
-            Node::LocalUsers => "Utenti e gruppi locali".into(),
-            Node::Users => "Utenti".into(),
-            Node::Groups => "Gruppi".into(),
-            Node::Perf => "Prestazioni".into(),
-            Node::Devices => "Gestione dispositivi".into(),
-            Node::Storage => "Archiviazione".into(),
-            Node::DiskMgmt => "Gestione disco".into(),
-            Node::ServicesApps => "Servizi e applicazioni".into(),
-            Node::Services => "Servizi".into(),
+            Node::Shares => tr!("Shared Folders").into(),
+            Node::LocalUsers => tr!("Local Users and Groups").into(),
+            Node::Users => tr!("Users").into(),
+            Node::Groups => tr!("Groups").into(),
+            Node::Perf => tr!("Performance").into(),
+            Node::Devices => tr!("Device Manager").into(),
+            Node::Storage => tr!("Storage").into(),
+            Node::DiskMgmt => tr!("Disk Management").into(),
+            Node::ServicesApps => tr!("Services and Applications").into(),
+            Node::Services => tr!("Services").into(),
         }
     }
 
@@ -137,26 +139,26 @@ impl Node {
 
     fn description(self) -> &'static str {
         match self {
-            Node::Root => "Strumenti per gestire questo computer",
+            Node::Root => tr!("Tools to manage this computer"),
             Node::SystemTools => {
-                "Attività pianificate, eventi, condivisioni, account, prestazioni e hardware"
+                tr!("Scheduled tasks, events, shares, accounts, performance and hardware")
             }
-            Node::Scheduler => "Attività che il sistema esegue da solo (timer e cron)",
-            Node::EventViewer => "Registri di sistema: errori, avvisi e informazioni",
-            Node::EventLog(Log::System) => "Tutti gli eventi registrati dal sistema",
-            Node::EventLog(Log::CurrentBoot) => "Eventi dall'ultima accensione",
-            Node::EventLog(Log::Kernel) => "Messaggi del kernel e dei driver",
-            Node::EventLog(Log::User) => "Eventi delle tue applicazioni",
-            Node::Shares => "Cartelle condivise in rete da questo computer",
-            Node::LocalUsers => "Account e gruppi di questo computer (sola lettura)",
-            Node::Users => "Account che possono usare questo computer",
-            Node::Groups => "Gruppi e permessi che concedono",
-            Node::Perf => "Uso in tempo reale di processore, memoria, disco e rete",
-            Node::Devices => "Hardware installato e driver in uso",
-            Node::Storage => "Dischi e partizioni",
-            Node::DiskMgmt => "Dischi, partizioni e spazio libero (sola lettura)",
-            Node::ServicesApps => "Servizi di sistema",
-            Node::Services => "Avvia, arresta e configura i servizi",
+            Node::Scheduler => tr!("Tasks the system runs on its own (timers and cron)"),
+            Node::EventViewer => tr!("System logs: errors, warnings and information"),
+            Node::EventLog(Log::System) => tr!("All events logged by the system"),
+            Node::EventLog(Log::CurrentBoot) => tr!("Events since the computer was last turned on"),
+            Node::EventLog(Log::Kernel) => tr!("Kernel and driver messages"),
+            Node::EventLog(Log::User) => tr!("Events from your applications"),
+            Node::Shares => tr!("Folders this computer shares on the network"),
+            Node::LocalUsers => tr!("Accounts and groups of this computer"),
+            Node::Users => tr!("Accounts that can use this computer"),
+            Node::Groups => tr!("Groups and the permissions they grant"),
+            Node::Perf => tr!("Live processor, memory, disk and network usage"),
+            Node::Devices => tr!("Installed hardware and drivers in use"),
+            Node::Storage => tr!("Disks and partitions"),
+            Node::DiskMgmt => tr!("Disks, partitions and free space (read only)"),
+            Node::ServicesApps => tr!("System services"),
+            Node::Services => tr!("Start, stop and configure services"),
         }
     }
 }
@@ -201,7 +203,7 @@ enum SvcSort {
     Startup,
 }
 
-/// Device Manager "Visualizza": by type (default) or by connection.
+/// Device Manager "View": by type (default) or by connection.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum DevGroup {
     ByType,
@@ -239,6 +241,8 @@ pub struct WinPanApp {
     error_dialog: Option<(String, String)>,
 
     theme_choice: ThemeChoice,
+    /// Language picked in View → Language; `None` follows the desktop.
+    lang_choice: Option<Lang>,
     system_dark: Option<bool>,
     theme_task: Task<Option<bool>>,
     theme_checked: Option<Instant>,
@@ -304,8 +308,10 @@ pub struct WinPanApp {
     accounts_error: Option<String>,
     user_selected: Option<String>,
     group_selected: Option<String>,
-    user_props: Option<(String, usize)>,
-    group_props: Option<String>,
+    user_props: Option<UserProps>,
+    group_props: Option<GroupProps>,
+    acct_dialog: Option<AcctDialog>,
+    acct_task: Task<String>,
     users_show_system: bool,
 
     shares: Option<Shares>,
@@ -330,6 +336,17 @@ impl WinPanApp {
                 .or_else(|| get("theme"))
                 .unwrap_or_default(),
         );
+
+        // Language: WINPAN_LANG, then the saved choice, then the desktop's locale.
+        let lang_choice = get("lang").and_then(|c| Lang::from_code(&c));
+        let lang = match std::env::var("WINPAN_LANG") {
+            Ok(v) if !v.is_empty() => i18n::detect(),
+            _ => lang_choice.unwrap_or_else(i18n::detect),
+        };
+        i18n::set(lang);
+        cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Title(
+            tr!("Computer Management").into(),
+        ));
 
         let mut expanded = HashSet::new();
         expanded.extend([
@@ -360,9 +377,10 @@ impl WinPanApp {
             show_tree: on("show_tree", true),
             show_actions: on("show_actions", true),
             show_about: false,
-            status: "Pronto".into(),
+            status: tr!("Ready").into(),
             error_dialog: None,
             theme_choice,
+            lang_choice,
             system_dark: None,
             theme_task: Task::default(),
             theme_checked: None,
@@ -427,6 +445,8 @@ impl WinPanApp {
             group_selected: None,
             user_props: None,
             group_props: None,
+            acct_dialog: None,
+            acct_task: Task::default(),
             users_show_system: on("users_system", false),
             shares: None,
             share_selected: None,
@@ -460,8 +480,10 @@ impl WinPanApp {
     /// desktop to dark mode switches WinPan too, without restarting.
     fn follow_system_theme(&mut self, ctx: &egui::Context) {
         if let Some(r) = self.theme_task.poll() {
+            // A failed or undecided check keeps the last known scheme: switching to egui's
+            // own guess for a moment would flash the whole window.
             let dark = r.ok().flatten();
-            if dark != self.system_dark {
+            if dark.is_some() && dark != self.system_dark {
                 self.system_dark = dark;
                 self.apply_theme(ctx);
             }
@@ -477,6 +499,37 @@ impl WinPanApp {
             self.theme_task = Task::spawn(ctx, || Ok(theme::detect_system_dark()));
         }
         ctx.request_repaint_after(Duration::from_secs(3));
+    }
+
+    /// Switches language. Everything on screen that came from the system was translated
+    /// when it was read, so all of it is read again.
+    fn set_language(&mut self, ctx: &egui::Context, choice: Option<Lang>) {
+        self.lang_choice = choice;
+        i18n::set(choice.unwrap_or_else(i18n::detect));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(
+            tr!("Computer Management").into(),
+        ));
+        self.status = tr!("Ready").into();
+        self.overview = Overview::load();
+        self.devices_loaded = false;
+        self.dev_changes.clear();
+        self.dev_props = None;
+        self.reload_devices(ctx);
+        self.reload_services(ctx);
+        self.svc_props = None;
+        self.svc_widths = None;
+        self.reload_error_count(ctx);
+        self.events_for = None;
+        self.ev_props = None;
+        self.ev_widths = None;
+        self.disks_loaded = false;
+        self.disk_widths = None;
+        self.jobs_loaded = false;
+        self.job_widths = None;
+        self.accounts = None;
+        self.user_props = None;
+        self.group_props = None;
+        self.shares = None;
     }
 
     fn set_theme_choice(&mut self, ctx: &egui::Context, c: ThemeChoice) {
@@ -516,12 +569,29 @@ impl WinPanApp {
                 Err(e) => self.services_error = Some(e),
             }
         }
+        if let Some(r) = self.acct_task.poll() {
+            match r {
+                Ok(msg) => self.status = format!("✔ {msg}"),
+                Err(e) => {
+                    self.status = tr!("Operation failed").into();
+                    self.error_dialog = Some((tr!("Local Users and Groups").into(), e));
+                }
+            }
+            self.reload_accounts();
+            // Show what the system has now, not what was typed.
+            if let Some(p) = &mut self.user_props {
+                p.draft = None;
+            }
+            if let Some(p) = &mut self.group_props {
+                p.draft = None;
+            }
+        }
         if let Some(r) = self.svc_action.poll() {
             match r {
                 Ok(msg) => self.status = format!("✔ {msg}"),
                 Err(e) => {
-                    self.status = "Operazione non riuscita".into();
-                    self.error_dialog = Some(("Operazione".into(), e));
+                    self.status = tr!("Operation failed").into();
+                    self.error_dialog = Some((tr!("Operation").into(), e));
                 }
             }
             self.reload_services(ctx);
@@ -627,13 +697,13 @@ impl WinPanApp {
             self.dev_scroll_to = first;
         }
         self.status = match (added.as_slice(), removed.as_slice()) {
-            ([d], []) => format!("🔌 Nuovo dispositivo rilevato: {}", d.name),
-            ([], [d]) => format!("⏏ Dispositivo rimosso: {}", d.name),
-            (a, r) => format!(
-                "Modifiche hardware: {} aggiunti, {} rimossi",
-                a.len(),
-                r.len()
+            ([d], []) => tr!("🔌 New device detected: {}", d.name),
+            ([], [d]) => tr!(
+                "⏏ Device removed: {} (it stays crossed out in the list for {} seconds)",
+                d.name,
+                DEV_MARK_FOR.as_secs()
             ),
+            (a, r) => tr!("Hardware changes: {} added, {} removed", a.len(), r.len()),
         };
         if self
             .dev_selected
@@ -741,34 +811,25 @@ impl WinPanApp {
             Node::Shares => self.shares = Some(shares::load()),
             Node::Perf => {}
         }
-        self.status = "Aggiornato".into();
+        self.status = tr!("Refreshed").into();
     }
 
     fn service_action(&mut self, ctx: &egui::Context, action: Action, unit: String) {
         self.status = format!("{} {}…", action.label(), unit);
         self.svc_action = Task::spawn(ctx, move || {
             services::perform(action, &unit)?;
-            Ok(format!("Servizio {unit} {}.", action.done_msg()))
+            Ok(tr!("Service {} {}.", unit, action.done_msg()))
         });
     }
 
     /// Runs, enables or disables a scheduled task (systemd timer).
     fn job_action(&mut self, ctx: &egui::Context, action: Action, job: &sched::Job) {
         let user = job.kind == sched::Kind::UserTimer;
-        // "Esegui ora" starts the service the timer triggers; enable/disable act on the timer.
+        // "Run now" starts the service the timer triggers; enable/disable act on the timer.
         let (unit, msg) = match action {
-            Action::Start => (
-                job.action.clone(),
-                format!("Attività {} avviata.", job.name),
-            ),
-            Action::Enable => (
-                job.name.clone(),
-                format!("Attività {} abilitata.", job.name),
-            ),
-            _ => (
-                job.name.clone(),
-                format!("Attività {} disabilitata.", job.name),
-            ),
+            Action::Start => (job.action.clone(), tr!("Task {} started.", job.name)),
+            Action::Enable => (job.name.clone(), tr!("Task {} enabled.", job.name)),
+            _ => (job.name.clone(), tr!("Task {} disabled.", job.name)),
         };
         self.status = format!("{} {}…", action.label(), job.name);
         self.svc_action = Task::spawn(ctx, move || {
@@ -875,12 +936,12 @@ impl WinPanApp {
             }
         };
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                if ui.button("Esci").clicked() {
+            ui.menu_button(tr!("File"), |ui| {
+                if ui.button(tr!("Exit")).clicked() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
-            ui.menu_button("Azione", |ui| {
+            ui.menu_button(tr!("Action"), |ui| {
                 let mut last = None;
                 for a in acts.iter().filter(|a| a.scope != Scope::View) {
                     if last.is_some_and(|s| s != a.scope) {
@@ -890,7 +951,7 @@ impl WinPanApp {
                     item(ui, a, &mut run);
                 }
             });
-            ui.menu_button("Visualizza", |ui| {
+            ui.menu_button(tr!("View"), |ui| {
                 let view: Vec<&Act> = acts.iter().filter(|a| a.scope == Scope::View).collect();
                 for a in &view {
                     item(ui, a, &mut run);
@@ -898,10 +959,10 @@ impl WinPanApp {
                 if !view.is_empty() {
                     ui.separator();
                 }
-                ui.checkbox(&mut self.show_tree, "Albero della console");
-                ui.checkbox(&mut self.show_actions, "Riquadro azioni");
+                ui.checkbox(&mut self.show_tree, tr!("Console tree"));
+                ui.checkbox(&mut self.show_actions, tr!("Action pane"));
                 ui.separator();
-                ui.label(RichText::new("Tema").weak());
+                ui.label(RichText::new(tr!("Theme")).weak());
                 for c in [ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark] {
                     if ui.radio(self.theme_choice == c, c.label()).clicked() {
                         self.set_theme_choice(&ctx, c);
@@ -909,14 +970,36 @@ impl WinPanApp {
                     }
                 }
                 ui.separator();
+                ui.menu_button(tr!("🌐  Language"), |ui| {
+                    if ui
+                        .radio(
+                            self.lang_choice.is_none(),
+                            tr!("Automatic (as the desktop)"),
+                        )
+                        .clicked()
+                    {
+                        self.set_language(&ctx, None);
+                        ui.close();
+                    }
+                    for l in Lang::ALL {
+                        if ui
+                            .radio(self.lang_choice == Some(l), l.native_name())
+                            .clicked()
+                        {
+                            self.set_language(&ctx, Some(l));
+                            ui.close();
+                        }
+                    }
+                });
+                ui.separator();
                 ui.label(
-                    RichText::new("Zoom: Ctrl + / Ctrl − / Ctrl 0")
+                    RichText::new(tr!("Zoom: Ctrl + / Ctrl − / Ctrl 0"))
                         .weak()
                         .small(),
                 );
             });
             ui.menu_button("?", |ui| {
-                if ui.button("Informazioni su WinPan").clicked() {
+                if ui.button(tr!("About WinPan")).clicked() {
                     self.show_about = true;
                     ui.close();
                 }
@@ -945,28 +1028,28 @@ impl WinPanApp {
                 .on_disabled_hover_text(tip)
                 .clicked()
             };
-            if tool(ui, !self.back.is_empty(), false, "⬅", "Indietro (Alt+←)") {
+            if tool(ui, !self.back.is_empty(), false, "⬅", tr!("Back (Alt+←)")) {
                 self.go_back();
             }
-            if tool(ui, !self.forward.is_empty(), false, "➡", "Avanti (Alt+→)") {
+            if tool(
+                ui,
+                !self.forward.is_empty(),
+                false,
+                "➡",
+                tr!("Forward (Alt+→)"),
+            ) {
                 self.go_forward();
             }
-            if tool(ui, self.node != Node::Root, false, "⬆", "Livello superiore")
+            if tool(ui, self.node != Node::Root, false, "⬆", tr!("Up one level"))
                 && let Some(parent) = parent_of(self.node)
             {
                 self.navigate(parent);
             }
             ui.separator();
-            if tool(
-                ui,
-                true,
-                self.show_tree,
-                "🗐",
-                "Mostra/nascondi albero della console",
-            ) {
+            if tool(ui, true, self.show_tree, "🗐", tr!("Show/hide console tree")) {
                 self.show_tree = !self.show_tree;
             }
-            if tool(ui, true, false, "⟳", "Aggiorna (F5)") {
+            if tool(ui, true, false, "⟳", tr!("Refresh (F5)")) {
                 run = Some(Cmd::Refresh);
             }
             if tool(
@@ -974,7 +1057,7 @@ impl WinPanApp {
                 true,
                 self.show_actions,
                 "☰",
-                "Mostra/nascondi riquadro Azioni",
+                tr!("Show/hide Action pane"),
             ) {
                 self.show_actions = !self.show_actions;
             }
@@ -990,7 +1073,7 @@ impl WinPanApp {
                     tip.push_str(&format!(" ({})", a.shortcut));
                 }
                 if let Some(c) = a.checked {
-                    tip.push_str(if c { " — attivo" } else { " — disattivato" });
+                    tip.push_str(if c { tr!(" — on") } else { tr!(" — off") });
                 }
                 let glyph = RichText::new(a.glyph).size(16.0).color(if a.enabled {
                     a.color
@@ -1015,9 +1098,9 @@ impl WinPanApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let dark = ui.visuals().dark_mode;
                 let (glyph, tip) = if dark {
-                    ("☀", "Passa al tema chiaro")
+                    ("☀", tr!("Switch to the light theme"))
                 } else {
-                    ("🌙", "Passa al tema scuro")
+                    ("🌙", tr!("Switch to the dark theme"))
                 };
                 if tool(ui, true, false, glyph, tip) {
                     let c = if dark {
@@ -1030,10 +1113,10 @@ impl WinPanApp {
                 if self.theme_choice != ThemeChoice::System
                     && ui
                         .add(
-                            egui::Button::new(RichText::new("Automatico").small())
+                            egui::Button::new(RichText::new(tr!("Automatic")).small())
                                 .frame_when_inactive(false),
                         )
-                        .on_hover_text("Segui di nuovo il tema del sistema")
+                        .on_hover_text(tr!("Follow the system theme again"))
                         .clicked()
                 {
                     self.set_theme_choice(&ctx, ThemeChoice::System);
@@ -1072,8 +1155,8 @@ impl WinPanApp {
                 }
             }
             Node::EventLog(_) => self.ev_props = self.selected_event().cloned(),
-            Node::Users => self.user_props = self.user_selected.clone().map(|u| (u, 0)),
-            Node::Groups => self.group_props = self.group_selected.clone(),
+            Node::Users => self.user_props = self.user_selected.clone().map(UserProps::new),
+            Node::Groups => self.group_props = self.group_selected.clone().map(GroupProps::new),
             _ => {}
         }
     }
@@ -1152,7 +1235,7 @@ impl WinPanApp {
             }
         };
         ui.add_space(6.0);
-        ui.label(RichText::new("Azioni").size(15.0).strong());
+        ui.label(RichText::new(tr!("Actions")).size(15.0).strong());
         section(ui, &self.node.label());
         for a in acts.iter().filter(|a| a.scope == Scope::Page) {
             link(ui, a, &mut run);
@@ -1160,20 +1243,18 @@ impl WinPanApp {
         let view: Vec<&Act> = acts.iter().filter(|a| a.scope == Scope::View).collect();
         if !view.is_empty() {
             ui.add_space(4.0);
-            ui.label(RichText::new("Visualizza").small().color(p.text_muted));
+            ui.label(RichText::new(tr!("View")).small().color(p.text_muted));
             for a in view {
                 link(ui, a, &mut run);
             }
         }
-        if matches!(self.node, Node::DiskMgmt | Node::Users | Node::Groups) {
+        if self.node == Node::DiskMgmt {
             ui.add_space(6.0);
-            ui.label(RichText::new("🔒 Sola lettura").color(p.accent));
+            ui.label(RichText::new(tr!("🔒 Read only")).color(p.accent));
             ui.label(
-                RichText::new(if self.node == Node::DiskMgmt {
-                    "Formattazione, partizionamento e montaggio non sono disponibili."
-                } else {
-                    "Per creare o modificare account usa le impostazioni del sistema."
-                })
+                RichText::new(tr!(
+                    "Formatting, partitioning and mounting are not available."
+                ))
                 .small()
                 .color(p.text_muted),
             );
@@ -1193,6 +1274,7 @@ impl WinPanApp {
 impl eframe::App for WinPanApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string("theme", self.theme_choice.key().into());
+        storage.set_string("lang", self.lang_choice.map_or("", |l| l.code()).into());
         storage.set_string("show_tree", flag(self.show_tree));
         storage.set_string("show_actions", flag(self.show_actions));
         storage.set_string("dev_highlight", flag(self.dev_highlight));
@@ -1265,15 +1347,15 @@ impl eframe::App for WinPanApp {
                     ui.label(RichText::new(&self.status).small());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let theme = match self.theme_choice {
-                            ThemeChoice::System => "Tema: automatico",
-                            ThemeChoice::Light => "Tema: chiaro",
-                            ThemeChoice::Dark => "Tema: scuro",
+                            ThemeChoice::System => tr!("Theme: automatic"),
+                            ThemeChoice::Light => tr!("Theme: light"),
+                            ThemeChoice::Dark => tr!("Theme: dark"),
                         };
                         ui.label(RichText::new(theme).small().color(p.text_muted));
                         if crate::demo::enabled() {
                             ui.separator();
                             ui.label(
-                                RichText::new("MODALITÀ DIMOSTRATIVA: dati di esempio")
+                                RichText::new(tr!("DEMO MODE: sample data"))
                                     .small()
                                     .color(p.warn),
                             );
@@ -1339,9 +1421,10 @@ impl eframe::App for WinPanApp {
         self.event_window(&ctx);
         self.user_window(&ctx);
         self.group_window(&ctx);
+        self.account_dialog(&ctx);
 
         if self.show_about {
-            egui::Window::new("Informazioni su WinPan")
+            egui::Window::new(tr!("About WinPan"))
                 .open(&mut self.show_about)
                 .collapsible(false)
                 .resizable(false)
@@ -1350,14 +1433,14 @@ impl eframe::App for WinPanApp {
                         ui.label(RichText::new("💻").size(34.0).color(IC_BLUE));
                         ui.vertical(|ui| {
                             ui.label(RichText::new("WinPan").size(20.0).strong());
-                            ui.label(format!("Versione {}", env!("CARGO_PKG_VERSION")));
+                            ui.label(tr!("Version {}", env!("CARGO_PKG_VERSION")));
                         });
                     });
                     ui.add_space(6.0);
-                    ui.label("Gestione computer in stile Windows per Linux.");
+                    ui.label(tr!("Windows-style Computer Management for Linux."));
                     ui.label(
                         RichText::new(
-                            "Dispositivi: sysfs · Servizi e attività: systemd · Eventi: journald · Dischi: lsblk (sola lettura) · Prestazioni: /proc",
+                            tr!("Devices: sysfs · Services and tasks: systemd · Events: journald · Disks: lsblk (read only) · Performance: /proc"),
                         )
                         .small()
                         .color(pal(ui).text_muted),

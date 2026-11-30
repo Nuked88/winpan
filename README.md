@@ -1,132 +1,159 @@
-# WinPan — Gestione computer per Linux
+# WinPan — Computer Management for Linux
 
-Chi arriva da Windows cerca subito **Gestione computer** (`compmgmt.msc`): dispositivi, servizi,
-registro eventi, dischi. Su Linux le stesse informazioni ci sono tutte, ma sparse tra `lspci`,
-`systemctl`, `journalctl`, `lsblk` e varie app diverse. WinPan le riunisce in **un'unica finestra
-nativa con lo stesso layout di Windows**: albero della console a sinistra, dettagli al centro,
-riquadro **Azioni** a destra.
+**English** · [Italiano](README.it.md)
 
-| Tema chiaro | Tema scuro |
+People coming from Windows look for **Computer Management** (`compmgmt.msc`) first: devices,
+services, event logs, disks, users. Linux has all of that information, but spread across `lspci`,
+`systemctl`, `journalctl`, `lsblk` and several different apps. WinPan brings it together in **one
+native window with the Windows layout**: console tree on the left, details in the middle, the
+**Actions** pane on the right.
+
+| Light theme | Dark theme |
 |---|---|
-| ![Panoramica, tema chiaro](docs/screenshots/panoramica_chiaro.png) | ![Panoramica, tema scuro](docs/screenshots/panoramica_scuro.png) |
+| ![Overview, light theme](docs/screenshots/overview_light.png) | ![Overview, dark theme](docs/screenshots/overview_dark.png) |
 
-La pagina iniziale riassume lo stato del computer: dispositivi senza driver, servizi non riusciti,
-errori nelle ultime 24 ore. Ogni riquadro porta dritto al punto giusto.
+The home page sums up the state of the computer: devices without a driver, failed services,
+errors in the last 24 hours. Each card takes you straight to the right place.
 
-## Cosa c'è
+## What's inside
 
-L'albero a sinistra ha le stesse voci e lo stesso ordine di Windows:
+The tree on the left has the same entries, in the same order, as Windows:
 
 ```
-Gestione computer (locale)
-├─ Utilità di sistema
-│  ├─ Utilità di pianificazione
-│  ├─ Visualizzatore eventi
-│  ├─ Cartelle condivise
-│  ├─ Utenti e gruppi locali  (Utenti, Gruppi)
-│  ├─ Prestazioni
-│  └─ Gestione dispositivi
-├─ Archiviazione
-│  └─ Gestione disco
-└─ Servizi e applicazioni
-   └─ Servizi
+Computer Management (Local)
+├─ System Tools
+│  ├─ Task Scheduler
+│  ├─ Event Viewer
+│  ├─ Shared Folders
+│  ├─ Local Users and Groups  (Users, Groups)
+│  ├─ Performance
+│  └─ Device Manager
+├─ Storage
+│  └─ Disk Management
+└─ Services and Applications
+   └─ Services
 ```
 
-| Windows | WinPan | Da dove arrivano i dati |
+| Windows | WinPan | Where the data comes from |
 |---|---|---|
-| Utilità di pianificazione | Le attività che il sistema esegue da solo: **timer di systemd** (di sistema e tuoi) e **cron**, con *Attivazione* scritta in italiano ("Ogni giorno alle 06:00"), prossima e ultima esecuzione, pannello dettagli, **Esegui ora / Abilita / Disabilita** e cronologia negli eventi | `systemctl show` sui timer, `/etc/crontab`, `/etc/cron.d`, `crontab -l` |
-| Visualizzatore eventi | Registri *Sistema*, *Avvio corrente*, *Kernel*, *Applicazioni (utente)*; livelli **Critico / Errore / Avviso / Informazioni / Dettagli**, filtro per periodo, per servizio e per testo, riquadro di anteprima (disattivabile) e *Proprietà evento* con doppio clic | journald (`journalctl -o json`) |
-| Cartelle condivise | Cartelle condivise in rete: nome, percorso, tipo (rete Windows/SMB, stampanti, NFS), accesso; *Apri cartella* e *Copia percorso di rete* (`\\pc\cartella`) | `smb.conf`, `net usershare`, `/etc/exports` |
-| Utenti e gruppi locali | Utenti (nome completo, *Amministratore* / *Utente standard*, gruppi) e Gruppi con la spiegazione di cosa permettono (`sudo`, `docker`, `lpadmin`…). **Sola lettura**: le modifiche si fanno dalle impostazioni del desktop, che WinPan apre con un clic | `/etc/passwd`, `/etc/group` |
-| Prestazioni | Grafici in tempo reale di **CPU, memoria, disco e rete** (ultimi 60 secondi), uso per core e processi che consumano di più. *Sospendi* con Spazio | `/proc` |
-| Gestione dispositivi | Categorie come su Windows, **triangolo giallo** sui dispositivi senza driver, *Proprietà* (Generale / Driver / Dettagli), vista *per tipo* o *per connessione*. **Rileva da solo le modifiche hardware** (vedi sotto) | `sysfs` (gli stessi dati di udev), `pci.ids` / `usb.ids`, EDID dei monitor |
-| Gestione disco | Tabella volumi (*Layout, Tipo, File system, Stato, Capacità, Disponibile, % libero*) e mappa grafica dei dischi con lo spazio **Non allocato**; *Apri nel file manager* | `lsblk --json` |
-| Servizi | *Nome, Descrizione, Stato, Tipo di avvio*, vista "estesa", **Avvia / Arresta / Riavvia / Avvio automatico / Disabilita**, *Proprietà* con *Dipendenze*, ricerca e ordinamento | systemd via **D-Bus**; le modifiche passano da `systemctl` e **polkit** chiede la password quando serve |
+| Task Scheduler | What the system runs on its own: **systemd timers** (system and yours) and **cron**, with the *Trigger* in plain words ("Every day at 06:00"), next and last run, details pane, **Run now / Enable / Disable** and history in the events | `systemctl show` on timers, `/etc/crontab`, `/etc/cron.d`, `crontab -l` |
+| Event Viewer | *System*, *Current boot*, *Kernel*, *Applications (user)* logs; **Critical / Error / Warning / Information / Verbose** levels, filters by period, service and text, preview pane (can be hidden) and *Event Properties* on double-click | journald (`journalctl -o json`) |
+| Shared Folders | Folders shared on the network: name, path, type (Windows network/SMB, printers, NFS), access; *Open folder* and *Copy network path* (`\\pc\folder`) | `smb.conf`, `net usershare`, `/etc/exports` |
+| Local Users and Groups | Users (full name, *Administrator* / *Standard user*, groups) and Groups explaining what they allow (`sudo`, `docker`, `lpadmin`…). **New user, Set password, Disable, Delete, Administrator on/off, group membership, New group / Delete group** (see below) | `/etc/passwd`, `/etc/group`; changes with `useradd`, `usermod`, `gpasswd`, … through `pkexec` |
+| Performance | Live **CPU, memory, disk and network** charts (last 60 seconds), per-core usage and the processes using the most. *Pause* with Space | `/proc` |
+| Device Manager | Categories as on Windows, **yellow triangle** on devices without a driver, *Properties* (General / Driver / Details), view *by type* or *by connection*. **Detects hardware changes by itself** (see below) | `sysfs` (the same data udev uses), `pci.ids` / `usb.ids`, monitor EDID |
+| Disk Management | Volume table (*Layout, Type, File System, Status, Capacity, Free Space, % Free*) and the graphical disk map with **Unallocated** space; *Open in file manager* | `lsblk --json` |
+| Services | *Name, Description, Status, Startup Type*, "Extended" view, **Start / Stop / Restart / Automatic / Disable**, *Properties* with *Dependencies*, search and sorting | systemd over **D-Bus**; changes go through `systemctl` and **polkit** asks for the password when needed |
 
-**Gestione disco è in sola lettura.** WinPan non formatta, non partiziona e non monta niente:
-nel codice semplicemente non esistono quelle funzioni. Lo stesso vale per utenti e gruppi.
+**Disk Management is read only.** WinPan does not format, partition or mount anything: those
+functions simply do not exist in the code.
 
-Da *Servizi* e da *Utilità di pianificazione* si passa al *Visualizzatore eventi* già filtrato su
-quel servizio, come quando su Windows si cerca perché qualcosa non parte.
+From *Services* and *Task Scheduler* you can jump to the *Event Viewer* already filtered on that
+service, just like when you look for why something does not start on Windows.
 
-### Rilevamento delle modifiche hardware
+### Users and groups
 
-Su Windows, in Gestione dispositivi, si preme "Rileva modifiche hardware" per vedere se una
-chiavetta o un mouse appena collegato viene visto. WinPan lo fa da solo ogni 2 secondi mentre la
-pagina è aperta: quando un dispositivo compare o sparisce **la vista scorre fino a lui, la riga
-lampeggia due volte** e resta il segno *Nuovo* (o la riga barrata *Rimosso*) per 30 secondi; la
-barra di stato dice cosa è cambiato. Se un dispositivo cambia mentre sei su un'altra pagina, il
-lampeggio parte quando torni. Si può spegnere sia dalla barra degli strumenti (✨ *Evidenzia le
-modifiche*, ⏱ *Rilevamento automatico*) sia dal riquadro **Azioni** o da **Visualizza**.
+As in Windows, right-click a user (or use the toolbar and the **Actions** pane) to *Set password*,
+*Disable account* or *Delete*; *New user…* creates an account with its home folder, optionally as
+an administrator. A user's *Properties* change the full name, administrator rights, the disabled
+state and the groups the user belongs to; a group's *Properties* add and remove members.
 
-### Barra degli strumenti e menu per ogni pagina
+Every change is applied with the standard tools (`useradd`, `usermod`, `gpasswd`, `groupadd`,
+`chpasswd`) run as administrator through `pkexec`, so **the desktop asks for the administrator
+password once per change**. Passwords are passed on standard input, never on a command line.
+To avoid locking yourself out, `root` and the account you are using cannot be deleted, disabled or
+lose administrator rights, and system accounts are shown but not changed.
 
-Come nelle console di Windows, la barra degli strumenti e i menu **Azione** e **Visualizza**
-cambiano con la pagina: in Servizi ci sono ▶ ⏹ 🔄, negli Eventi i filtri e il riquadro di
-anteprima, in Gestione disco le viste elenco/mappa, e così via. Il riquadro **Azioni** a destra
-mostra le stesse voci, con quelle dell'elemento selezionato in una sezione a parte.
+### Hardware change detection
 
-### Colonne a misura del contenuto
+On Windows, in Device Manager, you press "Scan for hardware changes" to check whether a USB stick
+or a mouse you just plugged in is seen. WinPan does it by itself every 2 seconds while the page is
+open: when a device appears or disappears **the view scrolls to it and the row flashes twice**.
+A new device keeps the *New* mark for 30 seconds; a removed one stays **crossed out with a
+countdown** ("Removed · disappears in 25 s") and then goes away by itself, or right away with
+right-click → *Remove from list now*. The status bar says what changed. If a device changes while
+you are on another page, the flash starts when you come back. Both features can be turned off from
+the toolbar (✨ *Highlight changes*, ⏱ *Automatic detection*), the **Actions** pane or **View**.
 
-Le colonne delle tabelle si dimensionano su quello che contengono: il nome del servizio si vede
-per intero (fino a un limite ragionevole), *Stato* e *Tipo di avvio* prendono solo lo spazio del
-loro valore più lungo, e la colonna meno importante (*Descrizione*, *Messaggio*, *Stato* del
-volume, *Percorso*…) si allarga e si stringe con la finestra. Se la finestra è stretta cedono
-prima le colonne secondarie. Le colonne restano ridimensionabili a mano trascinando il bordo.
+### Toolbar and menus for each page
 
-| Gestione dispositivi | Servizi |
+As in Windows consoles, the toolbar and the **Action** and **View** menus change with the page:
+Services has ▶ ⏹ 🔄, Events has the filters and the preview pane, Disk Management the list/map
+views, Users the account commands, and so on. The **Actions** pane on the right shows the same
+entries, with those of the selected item in a section of their own.
+
+### Columns sized to their content
+
+Table columns are sized on what they contain: the service name is shown in full (up to a
+reasonable limit), *Status* and *Startup Type* take only the space of their longest value, and the
+least important column (*Description*, *Message*, volume *Status*, *Path*…) grows and shrinks with
+the window. When the window is narrow, secondary columns give way first. Columns can still be
+resized by dragging their border, and lists do not jump or flicker while their data refreshes.
+
+| Device Manager | Services |
 |---|---|
-| ![Gestione dispositivi](docs/screenshots/dispositivi_chiaro.png) | ![Servizi](docs/screenshots/servizi_scuro.png) |
-| **Visualizzatore eventi** | **Gestione disco (sola lettura)** |
-| ![Visualizzatore eventi](docs/screenshots/eventi_scuro.png) | ![Gestione disco](docs/screenshots/dischi_chiaro.png) |
-| **Utilità di pianificazione** | **Prestazioni** |
-| ![Utilità di pianificazione](docs/screenshots/pianificazione_chiaro.png) | ![Prestazioni](docs/screenshots/prestazioni_scuro.png) |
-| **Utenti** | **Cartelle condivise** |
-| ![Utenti](docs/screenshots/utenti_scuro.png) | ![Cartelle condivise](docs/screenshots/condivise_chiaro.png) |
+| ![Device Manager](docs/screenshots/devices_light.png) | ![Services](docs/screenshots/services_dark.png) |
+| **Event Viewer** | **Disk Management (read only)** |
+| ![Event Viewer](docs/screenshots/events_dark.png) | ![Disk Management](docs/screenshots/disks_light.png) |
+| **Task Scheduler** | **Performance** |
+| ![Task Scheduler](docs/screenshots/sched_light.png) | ![Performance](docs/screenshots/perf_dark.png) |
+| **Users** | **Shared Folders** |
+| ![Users](docs/screenshots/users_dark.png) | ![Shared Folders](docs/screenshots/shares_light.png) |
 
-> Gli screenshot sono in modalità dimostrativa (vedi sotto), perché sono stati fatti in un
-> container senza systemd. Gestione dispositivi e Prestazioni mostrano dati reali.
+> The screenshots use demo mode (see below) because they were taken in a container without
+> systemd. Device Manager and Performance show real data.
 
-## Tema chiaro e scuro
+## Languages
 
-WinPan segue il tema del desktop (GNOME, KDE, Cinnamon e altri, tramite il portale XDG o
-`gsettings`) e cambia da solo, senza riavviare, se passi da chiaro a scuro. Puoi anche forzarlo da
-**Visualizza → Tema** o con il pulsante ☀/🌙 nella barra degli strumenti: la scelta viene
-ricordata. Il testo usa il font di sistema.
+WinPan is in **English** and **Italian**. It follows the desktop language (`LANG`, `LC_MESSAGES`,
+`LANGUAGE`) and falls back to English; **View → Language** picks one by hand and is remembered.
+`WINPAN_LANG=it` (or `en`) forces a language for one run.
 
-## Scorciatoie
+Translations live in `src/i18n/`: every text is written in English in the code inside `tr!("…")`,
+and each language is a list of `(English, translation)` pairs. To add a language, copy
+`src/i18n/it.rs`, translate the second column and add the language to `Lang` in
+`src/i18n/mod.rs`. A test checks that the Italian list covers every text in the code.
 
-| Tasto | Azione |
+## Light and dark theme
+
+WinPan follows the desktop theme (GNOME, KDE, Cinnamon and others, through the XDG portal or
+`gsettings`) and switches by itself, without a restart, when you move between light and dark. You
+can also force it from **View → Theme** or with the ☀/🌙 toolbar button: the choice is remembered.
+Text uses the system font.
+
+## Shortcuts
+
+| Key | Action |
 |---|---|
-| F5 | Aggiorna |
-| Alt+← / Alt+→ | Indietro / Avanti |
-| ↑ / ↓ | Sposta la selezione in Servizi ed Eventi |
-| Invio | Apre le Proprietà |
-| Doppio clic | Apre le Proprietà (servizi, dispositivi, eventi, utenti, gruppi) |
-| Spazio | Sospende/riprende i grafici in Prestazioni |
-| Ctrl + / Ctrl − / Ctrl 0 | Ingrandisci / riduci / dimensione normale |
-| Clic destro | Menu contestuale (Avvia, Arresta, Proprietà…) |
+| F5 | Refresh |
+| Alt+← / Alt+→ | Back / Forward |
+| ↑ / ↓ | Move the selection in Services and Events |
+| Enter | Open Properties |
+| Double-click | Open Properties (services, devices, events, users, groups) |
+| Space | Pause/resume the Performance charts |
+| Ctrl + / Ctrl − / Ctrl 0 | Zoom in / out / normal size |
+| Right-click | Context menu (Start, Stop, Properties, Set password…) |
 
-## Installazione
+## Installation
 
-### Eseguibile pronto
+### Ready-made executable
 
-Nella pagina [Releases](https://github.com/Nuked88/winpan/releases) c'è `winpan-x86_64-linux`:
-un solo file, senza dipendenze da installare. Funziona su **tutte le distribuzioni con glibc 2.28
-o più recente**, cioè più o meno dal 2018 in poi: Ubuntu 20.04+, Debian 10+, Linux Mint 20+,
-Fedora 29+, RHEL/Alma/Rocky 8+, openSUSE Leap 15.3+, Arch e derivate, Pop!_OS, Zorin, elementary…
+The [Releases](https://github.com/Nuked88/winpan/releases) page has `winpan-x86_64-linux`: a
+single file, with nothing else to install. It runs on **every distribution with glibc 2.28 or
+newer**, that is roughly from 2018 on: Ubuntu 20.04+, Debian 10+, Linux Mint 20+, Fedora 29+,
+RHEL/Alma/Rocky 8+, openSUSE Leap 15.3+, Arch and derivatives, Pop!_OS, Zorin, elementary…
 
 ```bash
 chmod +x winpan-x86_64-linux
 ./winpan-x86_64-linux
 ```
 
-Le librerie grafiche (OpenGL, X11, Wayland) vengono caricate all'avvio da quelle già presenti nel
-sistema, quindi non serve nessun pacchetto in più.
+Graphics libraries (OpenGL, X11, Wayland) are loaded at startup from the ones already on the
+system, so no extra package is needed.
 
-### Compilare da sorgente
+### Build from source
 
-Serve Rust (https://rustup.rs). Poi:
+You need Rust (https://rustup.rs). Then:
 
 ```bash
 git clone https://github.com/Nuked88/winpan
@@ -135,14 +162,14 @@ cargo build --release
 ./target/release/winpan
 ```
 
-Per un eseguibile compatibile con le distro più vecchie come quello delle release:
+For an executable that also runs on older distributions, like the release one:
 
 ```bash
-cargo install cargo-zigbuild   # serve anche zig (pip install ziglang)
+cargo install cargo-zigbuild   # also needs zig (pip install ziglang)
 cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.28
 ```
 
-Per averla nel menu delle applicazioni come "Gestione computer":
+To have it in the application menu as "Computer Management":
 
 ```bash
 install -Dm755 target/release/winpan ~/.local/bin/winpan
@@ -150,83 +177,86 @@ install -Dm644 assets/winpan.desktop ~/.local/share/applications/winpan.desktop
 install -Dm644 assets/winpan.svg ~/.local/share/icons/hicolor/scalable/apps/winpan.svg
 ```
 
-Requisiti a runtime: systemd, `journalctl`, `lsblk` (util-linux), un agente polkit (già presente
-in GNOME, KDE, Cinnamon, XFCE…). Funziona sia su X11 sia su Wayland. Non servono librerie GTK o Qt.
+Runtime requirements: systemd, `journalctl`, `lsblk` (util-linux), a polkit agent (already part of
+GNOME, KDE, Cinnamon, XFCE…) and `pkexec` for account changes. It works on both X11 and Wayland.
+No GTK or Qt libraries are needed.
 
-### Barra del titolo
+### Title bar
 
-WinPan usa la barra del titolo del desktop, con i suoi pulsanti, il tema e il **doppio clic per
-ingrandire/ripristinare**. Su GNOME (e Ubuntu, Pop!_OS, Zorin, elementary, Budgie) le app Wayland
-che non usano GTK non ricevono la barra del tema, quindi lì WinPan si avvia tramite XWayland e
-ottiene la barra vera di GNOME. Su KDE, Cinnamon, XFCE, MATE e su X11 la barra è sempre quella del
-desktop. Per forzare Wayland nativo: `WINPAN_WAYLAND=1 winpan` (in quel caso, dove il compositor
-non disegna la barra, WinPan ne usa una in stile Adwaita, anch'essa con il doppio clic).
+WinPan uses the desktop's own title bar, with its buttons, its theme and **double-click to
+maximize/restore**. On GNOME (and Ubuntu, Pop!_OS, Zorin, elementary, Budgie) Wayland apps that do
+not use GTK do not get the themed title bar, so there WinPan starts through XWayland and gets the
+real GNOME bar. On KDE, Cinnamon, XFCE, MATE and on X11 the bar is always the desktop's. To force
+native Wayland: `WINPAN_WAYLAND=1 winpan` (where the compositor does not draw a title bar, WinPan
+then uses an Adwaita-style one, also with double-click).
 
-### Leggere i registri di sistema
+### Reading the system logs
 
-Per vedere gli eventi di sistema (non solo i propri) l'utente deve essere nel gruppo
-`systemd-journal` (su molte distro anche `adm` o `wheel` vanno bene). Se non lo è, WinPan lo
-segnala nel Visualizzatore eventi e offre il comando da copiare:
+To see system events (not just your own) the user must be in the `systemd-journal` group (on many
+distributions `adm` or `wheel` work too). If not, the Event Viewer says so and offers the command
+to copy:
 
 ```bash
-sudo usermod -aG systemd-journal $USER   # poi esci e rientra
+sudo usermod -aG systemd-journal $USER   # then sign out and back in
 ```
 
-### Modalità dimostrativa
+### Administrator password
 
-Se avviare o arrestare un servizio richiede la password, compare la finestra di autenticazione del
-desktop (polkit). Se nessuna finestra risponde, WinPan riprova con `pkexec`. Gli errori di
-`systemctl` vengono spiegati in italiano, con i dettagli tecnici sotto.
+When starting or stopping a service needs a password, the desktop's authentication dialog
+(polkit) appears. If no dialog answers, WinPan retries through `pkexec`. Errors from `systemctl`
+and from the account tools are explained in plain words, with the technical details below.
 
-`winpan --demo` (o `WINPAN_DEMO=1`) mostra servizi, eventi e dischi di esempio e non esegue
-nessuna azione. Utile per provarla o per fare screenshot su macchine senza systemd.
-`WINPAN_START=devices|services|events|disks|sched|users|groups|shares|perf` apre direttamente
-una sezione,
-`WINPAN_THEME=light|dark` forza il tema.
+### Demo mode
 
-## Perché egui
+`winpan --demo` (or `WINPAN_DEMO=1`) shows sample services, events, disks and accounts and does
+not run any action. Handy to try it out or to take screenshots on machines without systemd.
+`WINPAN_START=devices|services|events|disks|sched|users|groups|shares|perf` opens a section
+directly, `WINPAN_THEME=light|dark` forces the theme and `WINPAN_LANG=en|it` the language.
 
-Ho valutato GTK4/libadwaita (gtk-rs), iced, Slint ed egui. La scelta è **egui (eframe)** perché:
+## Why egui
 
-- **Layout alla Windows senza combattere il toolkit.** libadwaita spinge verso il design GNOME
-  (niente barra dei menu, niente albero con pannelli laterali): ottenere l'aspetto MMC
-  significherebbe andare contro le sue linee guida. Slint ha uno stile "Fluent" simile a Windows 11
-  ma non ha un widget ad albero, che qui è il centro di tutto. egui disegna tutto da sé, quindi
-  albero, barra dei menu, riquadro Azioni, tabelle a colonne ridimensionabili e mappa dei dischi
-  vengono come su Windows.
-- **Un solo binario, nessuna dipendenza di sistema** per compilare (niente `libgtk-4-dev`):
-  `cargo build` e basta, su qualsiasi distro, X11 o Wayland.
-- **Rust puro**, anche per D-Bus (`zbus`).
+I considered GTK4/libadwaita (gtk-rs), iced, Slint and egui. The choice is **egui (eframe)**
+because:
 
-Il compromesso è che i controlli non sono quelli GTK o Qt del desktop. Per questo WinPan legge
-da sé il tema chiaro o scuro e il font di sistema, e usa una palette ispirata a Windows 11.
+- **A Windows layout without fighting the toolkit.** libadwaita pushes towards GNOME design (no
+  menu bar, no tree with side panes): getting the MMC look would mean going against its
+  guidelines. Slint has a Windows 11-like "Fluent" style but no tree widget, which is the heart of
+  this app. egui draws everything itself, so the tree, menu bar, Actions pane, resizable column
+  tables and the disk map come out as on Windows.
+- **One binary, no system dependencies** to build (no `libgtk-4-dev`): just `cargo build`, on
+  any distribution, X11 or Wayland.
+- **Pure Rust**, D-Bus included (`zbus`).
 
-## Struttura
+The trade-off is that the controls are not the desktop's GTK or Qt ones. That is why WinPan reads
+the light or dark theme and the system font by itself, and uses a palette inspired by Windows 11.
+
+## Layout of the code
 
 ```
 src/
-  main.rs         avvio finestra (e scelta X11/Wayland per la barra del titolo)
-  ui/             interfaccia
-    mod.rs        finestra: albero, menu, barra strumenti, riquadro Azioni
-    acts.rs       comandi di ogni pagina (barra strumenti, menu e Azioni usano la stessa lista)
-    widgets.rs    componenti comuni, misura delle colonne, grafici
-    page_*.rs     una pagina per sezione
-  devices.rs      Gestione dispositivi (sysfs)
-  services.rs     Servizi (systemd via D-Bus, azioni via systemctl + polkit)
-  events.rs       Visualizzatore eventi (journald)
-  disks.rs        Gestione disco, sola lettura (lsblk)
-  sched.rs        Utilità di pianificazione (timer systemd, cron)
-  users.rs        Utenti e gruppi locali, sola lettura
-  shares.rs       Cartelle condivise (Samba, NFS)
-  perf.rs         Prestazioni (/proc, campionato ogni secondo)
-  overview.rs     dati della pagina iniziale
-  theme.rs        palette chiara/scura, font di sistema, tema del desktop, icona
-  demo.rs         dati di esempio per --demo
+  main.rs         window startup (and X11/Wayland choice for the title bar)
+  i18n/           translations: tr!() macro, language detection, Italian catalog
+  ui/             user interface
+    mod.rs        window: tree, menus, toolbar, Actions pane
+    acts.rs       commands of each page (toolbar, menus and Actions use the same list)
+    widgets.rs    shared widgets, column sizing, charts
+    page_*.rs     one page per section
+  devices.rs      Device Manager (sysfs)
+  services.rs     Services (systemd over D-Bus, actions through systemctl + polkit)
+  events.rs       Event Viewer (journald)
+  disks.rs        Disk Management, read only (lsblk)
+  sched.rs        Task Scheduler (systemd timers, cron)
+  users.rs        Local Users and Groups (reads /etc/passwd, changes through pkexec)
+  shares.rs       Shared Folders (Samba, NFS)
+  perf.rs         Performance (/proc, sampled every second)
+  overview.rs     data for the home page
+  theme.rs        light/dark palette, system font, desktop theme, icon
+  demo.rs         sample data for --demo
 ```
 
-## Idee per le prossime versioni
+## Ideas for next versions
 
-- Cartelle condivise: sessioni e file aperti
-- Visualizzatore eventi in tempo reale (`journalctl -f`) ed esportazione
-- Gestione disco: SMART e stato di salute (sempre in lettura)
-- Traduzione inglese
+- Shared Folders: sessions and open files
+- Live Event Viewer (`journalctl -f`) and export
+- Disk Management: SMART and health status (still read only)
+- More languages
