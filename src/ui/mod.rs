@@ -312,6 +312,8 @@ pub struct WinPanApp {
     group_props: Option<GroupProps>,
     acct_dialog: Option<AcctDialog>,
     acct_task: Task<String>,
+    /// The account change running is "let me see all events".
+    journal_pending: bool,
     users_show_system: bool,
 
     shares: Option<Shares>,
@@ -447,6 +449,7 @@ impl WinPanApp {
             group_props: None,
             acct_dialog: None,
             acct_task: Task::default(),
+            journal_pending: false,
             users_show_system: on("users_system", false),
             shares: None,
             share_selected: None,
@@ -578,6 +581,13 @@ impl WinPanApp {
                 }
             }
             self.reload_accounts();
+            if std::mem::take(&mut self.journal_pending) {
+                self.journal_full_access = events::has_full_access();
+                if self.journal_full_access {
+                    self.events_for = None;
+                    self.reload_error_count(ctx);
+                }
+            }
             // Show what the system has now, not what was typed.
             if let Some(p) = &mut self.user_props {
                 p.draft = None;

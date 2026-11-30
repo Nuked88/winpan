@@ -193,12 +193,9 @@ then uses an Adwaita-style one, also with double-click).
 ### Reading the system logs
 
 To see system events (not just your own) the user must be in the `systemd-journal` group (on many
-distributions `adm` or `wheel` work too). If not, the Event Viewer says so and offers the command
-to copy:
-
-```bash
-sudo usermod -aG systemd-journal $USER   # then sign out and back in
-```
+distributions `adm` or `wheel` work too). If not, the Event Viewer says so and offers a
+**Let me see all events** button: it adds your account to the group (asking for the
+administrator password once) and the full log shows up right away, without signing out.
 
 ### Administrator password
 

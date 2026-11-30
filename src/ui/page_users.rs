@@ -186,6 +186,27 @@ impl WinPanApp {
         });
     }
 
+    /// Event Viewer button: adds the current user to systemd-journal. `sg` makes it work
+    /// right away, without signing out (see `events::has_full_access`).
+    pub(super) fn grant_journal_access(&mut self, ctx: &egui::Context) {
+        let Some(me) = users::current_user_name() else {
+            self.error_dialog = Some((
+                tr!("Event Viewer").into(),
+                tr!("Cannot find the name of your account.").into(),
+            ));
+            return;
+        };
+        self.journal_pending = true;
+        self.apply_accounts(
+            ctx,
+            vec![Op::AddToGroup {
+                user: me,
+                group: events::JOURNAL_GROUP.into(),
+            }],
+            tr!("You can now see all the events.").into(),
+        );
+    }
+
     pub(super) fn selected_user(&self) -> Option<&User> {
         let n = self.user_selected.as_ref()?;
         self.accounts.as_ref()?.users.iter().find(|u| &u.name == n)

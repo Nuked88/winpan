@@ -61,6 +61,10 @@ pub const CATALOG: &[(&str, &str)] = &[
     ),
     ("Add to group:", "Aggiungi al gruppo:"),
     ("Add user:", "Aggiungi utente:"),
+    (
+        "Adds your account to the \"systemd-journal\" group.",
+        "Aggiunge il tuo account al gruppo \"systemd-journal\".",
+    ),
     ("Administrator", "Amministratore"),
     (
         "Administrator (can change the system)",
@@ -125,6 +129,10 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("Calendar: {}", "Calendario: {}"),
     ("Cameras", "Fotocamere"),
     ("Cancel", "Annulla"),
+    (
+        "Cannot find the name of your account.",
+        "Non trovo il nome del tuo account.",
+    ),
     ("Cannot open {}: {}", "Impossibile aprire {}: {}"),
     (
         "Cannot reach systemd on the system bus (D-Bus): {}",
@@ -862,6 +870,14 @@ pub const CATALOG: &[(&str, &str)] = &[
         "Stai vedendo solo una parte degli eventi. Per vederli tutti aggiungi il tuo utente al gruppo \"systemd-journal\" con il comando qui sotto, poi esci e rientra nella sessione.",
     ),
     (
+        "You are seeing only part of the events: your account is not allowed to read the system log. One click fixes it (it asks for the administrator password once).",
+        "Stai vedendo solo una parte degli eventi: il tuo account non ha il permesso di leggere il registro di sistema. Basta un clic per sistemarlo (chiede una volta la password di amministratore).",
+    ),
+    (
+        "You can now see all the events.",
+        "Ora vedi tutti gli eventi.",
+    ),
+    (
         "Zoom: Ctrl + / Ctrl − / Ctrl 0",
         "Zoom: Ctrl + / Ctrl − / Ctrl 0",
     ),
@@ -999,6 +1015,10 @@ pub const CATALOG: &[(&str, &str)] = &[
         "🔒 Le modifiche possono richiedere la password di amministratore.",
     ),
     ("🔒 Read only", "🔒 Sola lettura"),
+    (
+        "🔓  Let me see all events",
+        "🔓  Fammi vedere tutti gli eventi",
+    ),
     ("🚫  Disable", "🚫  Disabilita"),
     ("🚫  Disable account", "🚫  Disattiva account"),
     (

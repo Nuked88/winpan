@@ -32,16 +32,25 @@ impl WinPanApp {
                 ui,
                 "ℹ",
                 tr!(
-                    "You are seeing only part of the events. To see them all, add your user to the \"systemd-journal\" group with the command below, then sign out and back in."
+                    "You are seeing only part of the events: your account is not allowed to read the system log. One click fixes it (it asks for the administrator password once)."
                 ),
             );
             ui.horizontal(|ui| {
-                let cmd = "sudo usermod -aG systemd-journal $USER";
-                ui.label(RichText::new(cmd).monospace());
-                if ui.small_button(tr!("📋 Copy command")).clicked() {
-                    ctx.copy_text(cmd.into());
-                    self.status = tr!("Command copied to the clipboard").into();
+                let busy = self.acct_task.busy();
+                if ui
+                    .add_enabled(!busy, egui::Button::new(tr!("🔓  Let me see all events")))
+                    .clicked()
+                {
+                    self.grant_journal_access(&ctx);
                 }
+                if busy {
+                    ui.spinner();
+                }
+                ui.label(
+                    RichText::new(tr!("Adds your account to the \"systemd-journal\" group."))
+                        .small()
+                        .color(p.text_muted),
+                );
             });
             ui.add_space(4.0);
         }

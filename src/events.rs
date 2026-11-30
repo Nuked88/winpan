@@ -3,6 +3,7 @@
 use crate::util::run;
 use chrono::{Local, TimeZone};
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Log {
@@ -90,10 +91,39 @@ pub fn has_full_access() -> bool {
     if crate::util::run("id", &["-u"]).is_ok_and(|u| u.trim() == "0") {
         return true;
     }
-    crate::util::run("id", &["-Gn"]).is_ok_and(|g| {
+    if crate::util::run("id", &["-Gn"]).is_ok_and(|g| {
         g.split_whitespace()
             .any(|g| matches!(g, "systemd-journal" | "adm" | "wheel"))
-    })
+    }) {
+        return true;
+    }
+    // Added to the group after signing in (for example with the button in the Event Viewer):
+    // this session does not have the group yet, but `sg` can switch to it without a password.
+    if crate::users::current_user_in_group(JOURNAL_GROUP) {
+        VIA_SG.store(true, Ordering::Relaxed);
+        return true;
+    }
+    false
+}
+
+/// The group that may read the whole journal.
+pub const JOURNAL_GROUP: &str = "systemd-journal";
+
+/// Run journalctl through `sg systemd-journal` (see `has_full_access`).
+static VIA_SG: AtomicBool = AtomicBool::new(false);
+
+fn journalctl(args: &[&str]) -> Result<String, String> {
+    if VIA_SG.load(Ordering::Relaxed) {
+        let cmd = std::iter::once("journalctl")
+            .chain(args.iter().copied())
+            .map(crate::users::quote)
+            .collect::<Vec<_>>()
+            .join(" ");
+        if let Ok(out) = run("sg", &[JOURNAL_GROUP, "-c", &cmd]) {
+            return Ok(out);
+        }
+    }
+    run("journalctl", args)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -211,7 +241,7 @@ pub fn fetch(q: &Query) -> Result<Vec<Event>, String> {
     let out = if crate::demo::enabled() {
         crate::demo::journal()
     } else {
-        run("journalctl", &args)?
+        journalctl(&args)?
     };
     Ok(parse(&out, q))
 }

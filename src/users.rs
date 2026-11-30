@@ -124,6 +124,27 @@ pub fn load() -> Result<Accounts, String> {
     Ok(a)
 }
 
+/// Name of the person running WinPan.
+pub fn current_user_name() -> Option<String> {
+    let uid = current_uid()?.to_string();
+    let passwd = fs::read_to_string("/etc/passwd").ok()?;
+    passwd.lines().find_map(|l| {
+        let f: Vec<&str> = l.split(':').collect();
+        (f.len() > 2 && f[2] == uid).then(|| f[0].to_string())
+    })
+}
+
+/// Whether /etc/group lists the current user as a member of `group`.
+pub fn current_user_in_group(group: &str) -> bool {
+    let (Some(me), Ok(text)) = (current_user_name(), fs::read_to_string("/etc/group")) else {
+        return false;
+    };
+    text.lines().any(|l| {
+        let f: Vec<&str> = l.split(':').collect();
+        f.len() > 3 && f[0] == group && f[3].split(',').any(|m| m == me)
+    })
+}
+
 /// UID of the person running WinPan.
 pub fn current_uid() -> Option<u32> {
     let status = fs::read_to_string("/proc/self/status").ok()?;
@@ -255,7 +276,8 @@ pub fn valid_full_name(s: &str) -> bool {
     !s.contains([':', ',', '\n', '='])
 }
 
-fn quote(s: &str) -> String {
+/// Quotes a word for `sh -c`.
+pub fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
