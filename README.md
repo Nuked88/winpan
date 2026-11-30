@@ -200,7 +200,8 @@ cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.28
 To have it in the applications menu as "Computer Management": `./target/release/winpan --install`.
 To build every release package (`.deb`, `.rpm`, AppImage, tarball) see
 `packaging/build-packages.sh` and `.github/workflows/release.yml`: pushing a `v*` tag that
-matches the version in `Cargo.toml` builds them and publishes the release.
+matches the version in `Cargo.toml`, or *Actions → Release → Run workflow* with *publish*
+ticked, builds them and publishes the release.
 
 Runtime requirements: systemd, `journalctl`, `lsblk` (util-linux), a polkit agent (already part of
 GNOME, KDE, Cinnamon, XFCE…) and `pkexec` for account changes. It works on both X11 and Wayland.
