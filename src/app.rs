@@ -6,14 +6,24 @@ use crate::disks::{self, Disk, Segment, Volume};
 use crate::events::{self, Event, Level, Log, Query, Since};
 use crate::overview::Overview;
 use crate::services::{self, Action, Details, Service};
+use crate::theme::{self, Palette, ThemeChoice, pal};
 use crate::util::{Task, human_size};
-use egui::{Color32, RichText, Sense, Stroke, Ui};
+use egui::{Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, Ui, vec2};
 use egui_extras::{Column, TableBuilder};
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
-const WIN_BLUE: Color32 = Color32::from_rgb(0, 103, 192);
-const SEL_BG: Color32 = Color32::from_rgb(204, 232, 255);
-const WARN: Color32 = Color32::from_rgb(230, 160, 0);
+// Icon colors: mid-saturation so they read well on light and dark backgrounds.
+const IC_BLUE: Color32 = Color32::from_rgb(52, 140, 220);
+const IC_ORANGE: Color32 = Color32::from_rgb(232, 145, 40);
+const IC_GREEN: Color32 = Color32::from_rgb(70, 170, 90);
+const IC_PURPLE: Color32 = Color32::from_rgb(150, 100, 210);
+const IC_TEAL: Color32 = Color32::from_rgb(20, 160, 170);
+const IC_GRAY: Color32 = Color32::from_rgb(130, 140, 150);
+const IC_RED: Color32 = Color32::from_rgb(220, 80, 70);
+const IC_YELLOW: Color32 = Color32::from_rgb(225, 175, 30);
+
+const ROW_H: f32 = 24.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Node {
@@ -43,16 +53,19 @@ impl Node {
         }
     }
 
-    fn icon(self) -> &'static str {
+    fn icon(self) -> (&'static str, Color32) {
         match self {
-            Node::Root => "💻",
-            Node::SystemTools | Node::ServicesApps => "🛠",
-            Node::EventViewer => "📋",
-            Node::EventLog(_) => "📄",
-            Node::Devices => "🖥",
-            Node::Storage => "🗄",
-            Node::DiskMgmt => "💽",
-            Node::Services => "⚙",
+            Node::Root => ("💻", IC_BLUE),
+            Node::SystemTools => ("🛠", IC_GRAY),
+            Node::ServicesApps => ("🛠", IC_GRAY),
+            Node::EventViewer => ("📋", IC_ORANGE),
+            Node::EventLog(Log::Kernel) => ("🐧", IC_ORANGE),
+            Node::EventLog(Log::User) => ("👤", IC_ORANGE),
+            Node::EventLog(_) => ("📄", IC_ORANGE),
+            Node::Devices => ("🖥", IC_TEAL),
+            Node::Storage => ("🗄", IC_PURPLE),
+            Node::DiskMgmt => ("🖴", IC_PURPLE),
+            Node::Services => ("⚙", IC_GREEN),
         }
     }
 
@@ -74,17 +87,51 @@ impl Node {
 
     fn description(self) -> &'static str {
         match self {
+            Node::Root => "Strumenti per gestire questo computer",
             Node::SystemTools => "Visualizzatore eventi e Gestione dispositivi",
-            Node::EventViewer => {
-                "Registri di sistema (journald), filtrabili per livello e servizio"
-            }
+            Node::EventViewer => "Registri di sistema: errori, avvisi e informazioni",
+            Node::EventLog(Log::System) => "Tutti gli eventi registrati dal sistema",
+            Node::EventLog(Log::CurrentBoot) => "Eventi dall'ultima accensione",
+            Node::EventLog(Log::Kernel) => "Messaggi del kernel e dei driver",
+            Node::EventLog(Log::User) => "Eventi delle tue applicazioni",
             Node::Devices => "Hardware installato e driver in uso",
             Node::Storage => "Dischi e partizioni",
             Node::DiskMgmt => "Dischi, partizioni e spazio libero (sola lettura)",
             Node::ServicesApps => "Servizi di sistema",
-            Node::Services => "Avvia, arresta e configura i servizi (systemd)",
-            _ => "",
+            Node::Services => "Avvia, arresta e configura i servizi",
         }
+    }
+}
+
+fn category_color(c: Category) -> Color32 {
+    match c {
+        Category::Batteries => IC_GREEN,
+        Category::Bluetooth => IC_BLUE,
+        Category::Cameras => IC_GRAY,
+        Category::Computer => IC_BLUE,
+        Category::AudioControllers => IC_ORANGE,
+        Category::StorageControllers => IC_PURPLE,
+        Category::UsbControllers | Category::UsbDevices => IC_GRAY,
+        Category::SystemDevices => IC_GRAY,
+        Category::HumanInterface => IC_TEAL,
+        Category::Monitors => IC_BLUE,
+        Category::Mice => IC_TEAL,
+        Category::Processors => IC_GREEN,
+        Category::NetworkAdapters => IC_TEAL,
+        Category::DisplayAdapters => IC_BLUE,
+        Category::Keyboards => IC_TEAL,
+        Category::DiskDrives => IC_PURPLE,
+        Category::Other => IC_YELLOW,
+    }
+}
+
+fn level_color(l: Level, p: &Palette) -> Color32 {
+    match l {
+        Level::Critical => p.critical,
+        Level::Error => p.error,
+        Level::Warning => p.warn,
+        Level::Information => p.info,
+        Level::Verbose => p.text_muted,
     }
 }
 
@@ -115,7 +162,14 @@ pub struct WinPanApp {
     status: String,
     error_dialog: Option<(String, String)>,
 
+    theme_choice: ThemeChoice,
+    system_dark: Option<bool>,
+    theme_task: Task<Option<bool>>,
+    theme_checked: Option<Instant>,
+
     overview: Overview,
+    errors_24h: Option<usize>,
+    errors_task: Task<Vec<Event>>,
 
     devices: Vec<Device>,
     devices_task: Task<Vec<Device>>,
@@ -141,6 +195,7 @@ pub struct WinPanApp {
     events_error: Option<String>,
     ev_selected: Option<usize>,
     ev_search: String,
+    journal_full_access: bool,
 
     disks: Vec<Disk>,
     disks_task: Task<Vec<Disk>>,
@@ -149,24 +204,20 @@ pub struct WinPanApp {
     disk_selected: Option<String>,
 }
 
-fn setup_style(ctx: &egui::Context) {
-    ctx.set_theme(egui::ThemePreference::Light);
-    let mut v = egui::Visuals::light();
-    v.selection.bg_fill = SEL_BG;
-    v.selection.stroke = Stroke::new(1.0, Color32::BLACK);
-    v.panel_fill = Color32::from_rgb(245, 246, 247);
-    v.window_fill = Color32::WHITE;
-    v.extreme_bg_color = Color32::WHITE;
-    v.faint_bg_color = Color32::from_rgb(246, 248, 250);
-    v.hyperlink_color = WIN_BLUE;
-    ctx.set_visuals_of(egui::Theme::Light, v);
-    // Plain labels must not swallow clicks meant for table rows.
-    ctx.all_styles_mut(|s| s.interaction.selectable_labels = false);
-}
-
 impl WinPanApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        setup_style(&cc.egui_ctx);
+        theme::setup(&cc.egui_ctx);
+        let get = |k: &str| cc.storage.and_then(|s| s.get_string(k));
+        // WINPAN_THEME=light|dark forces a theme (handy for screenshots and testing).
+        let theme_choice = ThemeChoice::from_key(
+            &std::env::var("WINPAN_THEME")
+                .ok()
+                .or_else(|| get("theme"))
+                .unwrap_or_default(),
+        );
+        let show_tree = get("show_tree").is_none_or(|v| v != "0");
+        let show_actions = get("show_actions").is_none_or(|v| v != "0");
+
         let mut expanded = HashSet::new();
         expanded.extend([
             Node::Root,
@@ -174,8 +225,7 @@ impl WinPanApp {
             Node::Storage,
             Node::ServicesApps,
         ]);
-        let start = std::env::var("WINPAN_START").unwrap_or_default();
-        let node = match start.as_str() {
+        let node = match std::env::var("WINPAN_START").unwrap_or_default().as_str() {
             "devices" => Node::Devices,
             "services" => Node::Services,
             "events" => Node::EventLog(Log::System),
@@ -185,21 +235,24 @@ impl WinPanApp {
         if matches!(node, Node::EventLog(_)) {
             expanded.insert(Node::EventViewer);
         }
-        Self {
+        let ctx = &cc.egui_ctx;
+        let mut app = Self {
             node,
             back: vec![],
             forward: vec![],
             expanded,
-            show_tree: true,
-            show_actions: true,
+            show_tree,
+            show_actions,
             show_about: false,
-            status: if crate::demo::enabled() {
-                "Modalità dimostrativa: servizi, eventi e dischi sono dati di esempio".into()
-            } else {
-                "Pronto".into()
-            },
+            status: "Pronto".into(),
             error_dialog: None,
+            theme_choice,
+            system_dark: None,
+            theme_task: Task::default(),
+            theme_checked: None,
             overview: Overview::load(),
+            errors_24h: None,
+            errors_task: Task::default(),
             devices: vec![],
             devices_task: Task::default(),
             devices_loaded: false,
@@ -222,13 +275,67 @@ impl WinPanApp {
             events_error: None,
             ev_selected: None,
             ev_search: String::new(),
+            journal_full_access: true,
             disks: vec![],
             disks_task: Task::default(),
             disks_loaded: false,
             disks_error: None,
             disk_selected: None,
-        }
+        };
+        app.apply_theme(ctx);
+        // Load what the home page summarizes right away; it's cheap.
+        app.reload_devices(ctx);
+        app.reload_services(ctx);
+        app.reload_error_count(ctx);
+        app.journal_full_access = events::has_full_access();
+        app
     }
+
+    // ---------------------------------------------------------------- theme
+
+    fn apply_theme(&self, ctx: &egui::Context) {
+        let pref = match self.theme_choice {
+            ThemeChoice::Light => egui::ThemePreference::Light,
+            ThemeChoice::Dark => egui::ThemePreference::Dark,
+            ThemeChoice::System => match self.system_dark {
+                Some(true) => egui::ThemePreference::Dark,
+                Some(false) => egui::ThemePreference::Light,
+                None => egui::ThemePreference::System,
+            },
+        };
+        ctx.set_theme(pref);
+    }
+
+    /// Re-reads the desktop color scheme every few seconds, so switching the
+    /// desktop to dark mode switches WinPan too, without restarting.
+    fn follow_system_theme(&mut self, ctx: &egui::Context) {
+        if let Some(r) = self.theme_task.poll() {
+            let dark = r.ok().flatten();
+            if dark != self.system_dark {
+                self.system_dark = dark;
+                self.apply_theme(ctx);
+            }
+        }
+        if self.theme_choice != ThemeChoice::System {
+            return;
+        }
+        let due = self
+            .theme_checked
+            .is_none_or(|t| t.elapsed() > Duration::from_secs(3));
+        if due && !self.theme_task.busy() {
+            self.theme_checked = Some(Instant::now());
+            self.theme_task = Task::spawn(ctx, || Ok(theme::detect_system_dark()));
+        }
+        ctx.request_repaint_after(Duration::from_secs(3));
+    }
+
+    fn set_theme_choice(&mut self, ctx: &egui::Context, c: ThemeChoice) {
+        self.theme_choice = c;
+        self.theme_checked = None;
+        self.apply_theme(ctx);
+    }
+
+    // ---------------------------------------------------------------- loading
 
     fn navigate(&mut self, node: Node) {
         if node != self.node {
@@ -238,14 +345,12 @@ impl WinPanApp {
         }
     }
 
-    // ---------------------------------------------------------------- loading
-
     fn poll_tasks(&mut self, ctx: &egui::Context) {
         if let Some(r) = self.devices_task.poll() {
             self.devices = r.unwrap_or_default();
             self.devices_loaded = true;
             self.dev_selected = None;
-            self.status = format!("{} dispositivi rilevati", self.devices.len());
+            self.dev_props = None;
         }
         if let Some(r) = self.services_task.poll() {
             self.services_loaded = true;
@@ -253,14 +358,13 @@ impl WinPanApp {
                 Ok(s) => {
                     self.services = s;
                     self.services_error = None;
-                    self.status = format!("{} servizi", self.services.len());
                 }
                 Err(e) => self.services_error = Some(e),
             }
         }
         if let Some(r) = self.svc_action.poll() {
             match r {
-                Ok(msg) => self.status = msg,
+                Ok(msg) => self.status = format!("✔ {msg}"),
                 Err(e) => {
                     self.status = "Operazione non riuscita".into();
                     self.error_dialog = Some(("Servizi".into(), e));
@@ -292,7 +396,9 @@ impl WinPanApp {
                 }
             }
             self.ev_selected = None;
-            self.status = format!("{} eventi", self.events.len());
+        }
+        if let Some(r) = self.errors_task.poll() {
+            self.errors_24h = r.ok().map(|v| v.len());
         }
         if let Some(r) = self.disks_task.poll() {
             self.disks_loaded = true;
@@ -300,7 +406,6 @@ impl WinPanApp {
                 Ok(d) => {
                     self.disks = d;
                     self.disks_error = None;
-                    self.status = format!("{} dischi", self.disks.len());
                 }
                 Err(e) => self.disks_error = Some(e),
             }
@@ -337,20 +442,36 @@ impl WinPanApp {
         self.events_for = Some(q.log);
         self.events_task = Task::spawn(ctx, move || events::fetch(&q));
     }
+    fn reload_error_count(&mut self, ctx: &egui::Context) {
+        let q = Query {
+            levels: [true, true, false, false, false],
+            since: Since::Day,
+            limit: 999,
+            ..Query::default()
+        };
+        self.errors_task = Task::spawn(ctx, move || events::fetch(&q));
+    }
     fn reload_disks(&mut self, ctx: &egui::Context) {
         self.disks_task = Task::spawn(ctx, disks::scan);
     }
 
     fn refresh(&mut self, ctx: &egui::Context) {
         match self.node {
-            Node::Root => self.overview = Overview::load(),
+            Node::Root | Node::SystemTools | Node::Storage | Node::ServicesApps => {
+                self.overview = Overview::load();
+                self.reload_devices(ctx);
+                self.reload_services(ctx);
+                self.reload_error_count(ctx);
+            }
             Node::Devices => self.reload_devices(ctx),
             Node::Services => self.reload_services(ctx),
-            Node::EventLog(_) => self.reload_events(ctx),
+            Node::EventLog(_) | Node::EventViewer => {
+                self.reload_events(ctx);
+                self.reload_error_count(ctx);
+            }
             Node::DiskMgmt => self.reload_disks(ctx),
-            _ => {}
         }
-        self.status = "Aggiornamento in corso…".into();
+        self.status = "Aggiornato".into();
     }
 
     fn service_action(&mut self, ctx: &egui::Context, action: Action, unit: String) {
@@ -372,123 +493,206 @@ impl WinPanApp {
         });
     }
 
-    fn show_service_events(&mut self, ctx: &egui::Context, unit: String) {
+    fn show_events_filtered(&mut self, ctx: &egui::Context, unit: String, only_errors: bool) {
         self.query.unit = unit;
         self.query.log = Log::System;
+        if only_errors {
+            self.query.levels = [true, true, false, false, false];
+            self.query.since = Since::Day;
+        }
         self.expanded.insert(Node::EventViewer);
+        self.expanded.insert(Node::SystemTools);
         self.navigate(Node::EventLog(Log::System));
         self.reload_events(ctx);
+    }
+
+    fn failed_services(&self) -> Vec<&Service> {
+        self.services
+            .iter()
+            .filter(|s| s.active_state == "failed")
+            .collect()
+    }
+
+    fn device_problems(&self) -> usize {
+        self.devices.iter().filter(|d| d.problem.is_some()).count()
     }
 
     // ---------------------------------------------------------------- chrome
 
     fn menu_bar(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
                 if ui.button("Esci").clicked() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
             ui.menu_button("Azione", |ui| {
-                if ui.button("Aggiorna\tF5").clicked() {
-                    self.refresh(&ui.ctx().clone());
+                if ui.button("⟳  Aggiorna            F5").clicked() {
+                    self.refresh(&ctx);
+                    ui.close();
                 }
             });
             ui.menu_button("Visualizza", |ui| {
                 ui.checkbox(&mut self.show_tree, "Albero della console");
                 ui.checkbox(&mut self.show_actions, "Riquadro azioni");
+                ui.separator();
+                ui.label(RichText::new("Tema").weak());
+                for c in [ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark] {
+                    if ui.radio(self.theme_choice == c, c.label()).clicked() {
+                        self.set_theme_choice(&ctx, c);
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                ui.label(
+                    RichText::new("Zoom: Ctrl + / Ctrl − / Ctrl 0")
+                        .weak()
+                        .small(),
+                );
             });
             ui.menu_button("?", |ui| {
                 if ui.button("Informazioni su WinPan").clicked() {
                     self.show_about = true;
+                    ui.close();
                 }
             });
         });
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
-            let can_back = !self.back.is_empty();
-            let can_fwd = !self.forward.is_empty();
-            if ui
-                .add_enabled(can_back, egui::Button::new("⬅"))
-                .on_hover_text("Indietro")
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let tool = |ui: &mut Ui, enabled: bool, glyph: &str, tip: &str| {
+                ui.add_enabled(
+                    enabled,
+                    egui::Button::new(RichText::new(glyph).size(16.0))
+                        .frame_when_inactive(false)
+                        .min_size(vec2(30.0, 26.0)),
+                )
+                .on_hover_text(tip)
                 .clicked()
-                && let Some(n) = self.back.pop()
-            {
-                self.forward.push(self.node);
-                self.node = n;
+            };
+            if tool(ui, !self.back.is_empty(), "⬅", "Indietro (Alt+←)") {
+                self.go_back();
             }
-            if ui
-                .add_enabled(can_fwd, egui::Button::new("➡"))
-                .on_hover_text("Avanti")
-                .clicked()
-                && let Some(n) = self.forward.pop()
+            if tool(ui, !self.forward.is_empty(), "➡", "Avanti (Alt+→)") {
+                self.go_forward();
+            }
+            if tool(ui, self.node != Node::Root, "⬆", "Livello superiore")
+                && let Some(parent) = parent_of(self.node)
             {
-                self.back.push(self.node);
-                self.node = n;
+                self.navigate(parent);
             }
             ui.separator();
-            if ui
-                .button("⟳ Aggiorna")
-                .on_hover_text("Aggiorna (F5)")
-                .clicked()
-            {
-                self.refresh(&ui.ctx().clone());
+            if tool(ui, true, "⟳", "Aggiorna (F5)") {
+                self.refresh(&ctx);
             }
-            if ui
-                .selectable_label(self.show_tree, "☰ Albero")
-                .on_hover_text("Mostra/nascondi albero della console")
-                .clicked()
-            {
+            if tool(ui, true, "🗐", "Mostra/nascondi albero della console") {
                 self.show_tree = !self.show_tree;
             }
-            if ui
-                .selectable_label(self.show_actions, "☰ Azioni")
-                .on_hover_text("Mostra/nascondi riquadro azioni")
-                .clicked()
-            {
+            if tool(ui, true, "☰", "Mostra/nascondi riquadro Azioni") {
                 self.show_actions = !self.show_actions;
             }
+            let has_props = match self.node {
+                Node::Devices => self.dev_selected.is_some(),
+                Node::Services => self.svc_selected.is_some(),
+                _ => false,
+            };
+            if tool(ui, has_props, "📝", "Proprietà") {
+                self.open_selected_props(&ctx);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let dark = ui.visuals().dark_mode;
+                let (glyph, tip) = if dark {
+                    ("☀", "Passa al tema chiaro")
+                } else {
+                    ("🌙", "Passa al tema scuro")
+                };
+                if tool(ui, true, glyph, tip) {
+                    let c = if dark {
+                        ThemeChoice::Light
+                    } else {
+                        ThemeChoice::Dark
+                    };
+                    self.set_theme_choice(&ctx, c);
+                }
+                if self.theme_choice != ThemeChoice::System
+                    && ui
+                        .add(
+                            egui::Button::new(RichText::new("Automatico").small())
+                                .frame_when_inactive(false),
+                        )
+                        .on_hover_text("Segui di nuovo il tema del sistema")
+                        .clicked()
+                {
+                    self.set_theme_choice(&ctx, ThemeChoice::System);
+                }
+            });
         });
+    }
+
+    fn go_back(&mut self) {
+        if let Some(n) = self.back.pop() {
+            self.forward.push(self.node);
+            self.node = n;
+        }
+    }
+
+    fn go_forward(&mut self) {
+        if let Some(n) = self.forward.pop() {
+            self.back.push(self.node);
+            self.node = n;
+        }
+    }
+
+    fn open_selected_props(&mut self, ctx: &egui::Context) {
+        match self.node {
+            Node::Devices => {
+                if let Some(i) = self.dev_selected {
+                    self.dev_props = Some((i, 0));
+                }
+            }
+            Node::Services => {
+                if let Some(n) = self.svc_selected.clone() {
+                    self.open_service_props(ctx, n);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn tree(&mut self, ui: &mut Ui, node: Node, depth: usize) {
         let children = node.children();
         let open = self.expanded.contains(&node);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            ui.add_space(depth as f32 * 14.0);
-            if children.is_empty() {
-                ui.add_space(14.0);
+        let (glyph, color) = node.icon();
+        let badge = match node {
+            Node::Devices if self.device_problems() > 0 => Some(("⚠", pal(ui).warn)),
+            Node::Services if !self.failed_services().is_empty() => Some(("✖", pal(ui).error)),
+            _ => None,
+        };
+        let row = tree_row(
+            ui,
+            depth,
+            (!children.is_empty()).then_some(open),
+            glyph,
+            color,
+            &node.label(),
+            self.node == node,
+            badge,
+            None,
+        );
+        if row.toggle || (row.resp.double_clicked() && !children.is_empty()) {
+            if open {
+                self.expanded.remove(&node);
             } else {
-                let arrow = if open { "⏷" } else { "⏵" };
-                if ui
-                    .add(egui::Label::new(RichText::new(arrow).weak()).sense(Sense::click()))
-                    .clicked()
-                {
-                    if open {
-                        self.expanded.remove(&node);
-                    } else {
-                        self.expanded.insert(node);
-                    }
-                }
+                self.expanded.insert(node);
             }
-            let r = ui.selectable_label(
-                self.node == node,
-                format!("{} {}", node.icon(), node.label()),
-            );
-            if r.clicked() {
-                self.navigate(node);
-            }
-            if r.double_clicked() && !children.is_empty() {
-                if open {
-                    self.expanded.remove(&node);
-                } else {
-                    self.expanded.insert(node);
-                }
-            }
-        });
+        }
+        if row.resp.clicked() && !row.toggle {
+            self.navigate(node);
+        }
         if open {
             for c in children {
                 self.tree(ui, c, depth + 1);
@@ -498,30 +702,44 @@ impl WinPanApp {
 
     fn actions_pane(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        egui::Frame::new()
-            .fill(Color32::from_rgb(222, 234, 246))
-            .inner_margin(6.0)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.strong("Azioni");
-            });
+        let p = pal(ui);
+        let section = |ui: &mut Ui, title: &str| {
+            egui::Frame::new()
+                .fill(p.header_band)
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(egui::Margin::symmetric(8, 5))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(title).strong());
+                });
+        };
+        let link = |ui: &mut Ui, glyph: &str, color: Color32, text: &str| {
+            ui.add(
+                egui::Button::new((RichText::new(glyph).color(color), RichText::new(text)))
+                    .frame_when_inactive(false)
+                    .min_size(vec2(ui.available_width(), 24.0)),
+            )
+            .clicked()
+        };
+        ui.add_space(6.0);
+        ui.label(RichText::new("Azioni").size(15.0).strong());
         ui.add_space(4.0);
-        ui.strong(self.node.label());
-        let link = |ui: &mut Ui, text: &str| ui.add(egui::Button::new(text).frame(false)).clicked();
-        if link(ui, "⟳ Aggiorna") {
+        section(ui, &self.node.label());
+        if link(ui, "⟳", IC_GREEN, "Aggiorna") {
             self.refresh(&ctx);
         }
         match self.node {
             Node::Devices => {
-                if link(ui, "🔍 Rileva modifiche hardware") {
+                if link(ui, "🔍", IC_BLUE, "Rileva modifiche hardware") {
                     self.refresh(&ctx);
                 }
                 if let Some(i) = self.dev_selected
                     && let Some(d) = self.devices.get(i)
                 {
-                    ui.separator();
-                    ui.strong(&d.name);
-                    if link(ui, "📝 Proprietà") {
+                    let name = d.name.clone();
+                    ui.add_space(6.0);
+                    section(ui, &name);
+                    if link(ui, "📝", IC_GRAY, "Proprietà") {
                         self.dev_props = Some((i, 0));
                     }
                 }
@@ -529,38 +747,38 @@ impl WinPanApp {
             Node::Services => {
                 if let Some(name) = self.svc_selected.clone() {
                     let svc = self.services.iter().find(|s| s.name == name).cloned();
-                    ui.separator();
-                    ui.strong(&name);
+                    ui.add_space(6.0);
+                    section(ui, &name);
                     let busy = self.svc_action.busy();
                     let running = svc.as_ref().is_some_and(Service::is_running);
                     let enabled = svc.as_ref().is_some_and(|s| s.file_state == "enabled");
                     ui.add_enabled_ui(!busy, |ui| {
-                        if !running && link(ui, "▶ Avvia") {
+                        if !running && link(ui, "▶", IC_GREEN, "Avvia") {
                             self.service_action(&ctx, Action::Start, name.clone());
                         }
-                        if running && link(ui, "⏹ Arresta") {
+                        if running && link(ui, "⏹", IC_RED, "Arresta") {
                             self.service_action(&ctx, Action::Stop, name.clone());
                         }
-                        if running && link(ui, "🔄 Riavvia") {
+                        if running && link(ui, "🔄", IC_BLUE, "Riavvia") {
                             self.service_action(&ctx, Action::Restart, name.clone());
                         }
-                        if !enabled && link(ui, "⏩ Imposta avvio automatico") {
+                        if !enabled && link(ui, "⏩", IC_GREEN, "Avvio automatico") {
                             self.service_action(&ctx, Action::Enable, name.clone());
                         }
-                        if enabled && link(ui, "🚫 Disabilita avvio automatico") {
+                        if enabled && link(ui, "🚫", IC_GRAY, "Disabilita avvio automatico") {
                             self.service_action(&ctx, Action::Disable, name.clone());
                         }
                     });
-                    if link(ui, "📝 Proprietà") {
+                    if link(ui, "📝", IC_GRAY, "Proprietà") {
                         self.open_service_props(&ctx, name.clone());
                     }
-                    if link(ui, "📋 Visualizza eventi") {
-                        self.show_service_events(&ctx, name);
+                    if link(ui, "📋", IC_ORANGE, "Visualizza eventi") {
+                        self.show_events_filtered(&ctx, name, false);
                     }
                 }
             }
             Node::EventLog(_) => {
-                if link(ui, "✖ Cancella filtro") {
+                if link(ui, "✖", IC_GRAY, "Cancella filtro") {
                     let log = self.query.log;
                     self.query = Query {
                         log,
@@ -569,13 +787,17 @@ impl WinPanApp {
                     self.ev_search.clear();
                     self.reload_events(&ctx);
                 }
+                if link(ui, "❌", IC_RED, "Mostra solo errori") {
+                    self.query.levels = [true, true, false, false, false];
+                    self.reload_events(&ctx);
+                }
                 if let Some(ev) = self
                     .ev_selected
                     .and_then(|i| self.filtered_events().get(i).copied().cloned())
                 {
-                    ui.separator();
-                    ui.strong(format!("Evento {}", ev.time));
-                    if link(ui, "📋 Copia dettagli") {
+                    ui.add_space(6.0);
+                    section(ui, &format!("Evento {}", ev.time));
+                    if link(ui, "📋", IC_GRAY, "Copia dettagli") {
                         let text = ev
                             .fields
                             .iter()
@@ -585,21 +807,22 @@ impl WinPanApp {
                         ctx.copy_text(text);
                         self.status = "Dettagli evento copiati negli appunti".into();
                     }
-                    if !ev.unit.is_empty() && link(ui, "🔎 Solo eventi di questa unità") {
+                    if !ev.unit.is_empty() && link(ui, "🔎", IC_BLUE, "Solo eventi di questa unità")
+                    {
                         self.query.unit = ev.unit.clone();
                         self.reload_events(&ctx);
                     }
                 }
             }
             Node::DiskMgmt => {
-                ui.separator();
-                ui.label(RichText::new("🔒 Sola lettura").color(WIN_BLUE));
+                ui.add_space(6.0);
+                ui.label(RichText::new("🔒 Sola lettura").color(p.accent));
                 ui.label(
                     RichText::new(
                         "Formattazione, partizionamento e montaggio non sono disponibili.",
                     )
                     .small()
-                    .weak(),
+                    .color(p.text_muted),
                 );
             }
             _ => {}
@@ -608,122 +831,279 @@ impl WinPanApp {
 
     // ---------------------------------------------------------------- pages
 
-    fn page_overview(&mut self, ui: &mut Ui, node: Node) {
-        ui.heading(node.label());
-        ui.add_space(6.0);
-        if node == Node::Root {
-            egui::Grid::new("overview")
-                .num_columns(2)
-                .spacing([24.0, 6.0])
-                .striped(true)
-                .show(ui, |ui| {
-                    for (k, v) in &self.overview.rows {
-                        ui.label(RichText::new(k).strong());
-                        ui.label(v);
-                        ui.end_row();
+    fn page_home(&mut self, ui: &mut Ui, node: Node) {
+        let ctx = ui.ctx().clone();
+        let p = pal(ui);
+        let subtitle = if node == Node::Root {
+            let host = self
+                .overview
+                .get("Nome computer")
+                .unwrap_or("questo computer");
+            let os = self.overview.get("Sistema operativo").unwrap_or("Linux");
+            format!("{host} · {os}")
+        } else {
+            node.description().to_string()
+        };
+        let (g, c) = node.icon();
+        page_header(ui, g, c, &node.label(), &subtitle);
+
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                let mut go: Option<Node> = None;
+                let mut go_events_errors = false;
+                if node == Node::Root {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Stato del sistema").size(15.0).strong());
+                    ui.add_space(4.0);
+                    let problems = self.device_problems();
+                    let failed = self.failed_services().len();
+                    let cards = [
+                        (
+                            Node::Devices,
+                            if !self.devices_loaded {
+                                ("…", p.text_muted, "Analisi dell'hardware…".to_string())
+                            } else if problems == 0 {
+                                (
+                                    "✔",
+                                    p.ok,
+                                    format!(
+                                        "{} dispositivi, tutti funzionanti",
+                                        self.devices.len()
+                                    ),
+                                )
+                            } else {
+                                (
+                                    "⚠",
+                                    p.warn,
+                                    plural(
+                                        problems,
+                                        "dispositivo senza driver",
+                                        "dispositivi senza driver",
+                                    ),
+                                )
+                            },
+                        ),
+                        (
+                            Node::Services,
+                            if self.services_error.is_some() {
+                                ("?", p.text_muted, "Servizi non disponibili".to_string())
+                            } else if !self.services_loaded {
+                                ("…", p.text_muted, "Lettura servizi…".to_string())
+                            } else if failed == 0 {
+                                let running =
+                                    self.services.iter().filter(|s| s.is_running()).count();
+                                (
+                                    "✔",
+                                    p.ok,
+                                    format!("{running} servizi in esecuzione, nessun errore"),
+                                )
+                            } else {
+                                (
+                                    "✖",
+                                    p.error,
+                                    plural(failed, "servizio non riuscito", "servizi non riusciti"),
+                                )
+                            },
+                        ),
+                        (
+                            Node::EventLog(Log::System),
+                            match self.errors_24h {
+                                None => ("…", p.text_muted, "Lettura registri…".to_string()),
+                                Some(0) => {
+                                    ("✔", p.ok, "Nessun errore nelle ultime 24 ore".to_string())
+                                }
+                                Some(n) if n >= 999 => (
+                                    "✖",
+                                    p.error,
+                                    "Oltre 999 errori nelle ultime 24 ore".to_string(),
+                                ),
+                                Some(n) => {
+                                    ("✖", p.error, format!("{n} errori nelle ultime 24 ore"))
+                                }
+                            },
+                        ),
+                    ];
+                    let clicked = card_grid(ui, cards.len(), 230.0, |ui, i, w| {
+                        let (target, (glyph, color, text)) = &cards[i];
+                        let title = match target {
+                            Node::EventLog(_) => "Eventi".to_string(),
+                            t => t.label(),
+                        };
+                        status_card(ui, w, glyph, *color, &title, text).clicked()
+                    });
+                    if let Some(i) = clicked {
+                        match cards[i].0 {
+                            Node::EventLog(_) => go_events_errors = true,
+                            t => go = Some(t),
+                        }
                     }
-                });
-            ui.add_space(14.0);
-        }
-        ui.label(RichText::new("Nome").strong());
-        ui.separator();
-        let mut go = None;
-        for c in node.children() {
-            ui.horizontal(|ui| {
-                if ui
-                    .selectable_label(false, format!("{} {}", c.icon(), c.label()))
-                    .double_clicked()
-                {
-                    go = Some(c);
+                    ui.add_space(14.0);
                 }
-                ui.label(RichText::new(c.description()).weak());
+
+                ui.label(RichText::new("Strumenti").size(15.0).strong());
+                ui.add_space(4.0);
+                let tools: Vec<Node> = if node == Node::Root {
+                    vec![
+                        Node::Devices,
+                        Node::Services,
+                        Node::EventLog(Log::System),
+                        Node::DiskMgmt,
+                    ]
+                } else {
+                    node.children()
+                };
+                if let Some(i) = card_grid(ui, tools.len(), 300.0, |ui, i, w| {
+                    let t = tools[i];
+                    let (g, c) = match t {
+                        Node::EventLog(Log::System) => Node::EventViewer.icon(),
+                        t => t.icon(),
+                    };
+                    let title = match t {
+                        Node::EventLog(Log::System) => "Visualizzatore eventi".to_string(),
+                        t => t.label(),
+                    };
+                    tile(ui, w, g, c, &title, t.description()).clicked()
+                }) {
+                    go = Some(tools[i]);
+                }
+
+                if node == Node::Root {
+                    ui.add_space(14.0);
+                    ui.label(
+                        RichText::new("Informazioni sul sistema")
+                            .size(15.0)
+                            .strong(),
+                    );
+                    ui.add_space(4.0);
+                    card_frame(ui).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        egui::Grid::new("overview")
+                            .num_columns(2)
+                            .spacing([28.0, 7.0])
+                            .show(ui, |ui| {
+                                for (k, v) in &self.overview.rows {
+                                    ui.label(RichText::new(k).color(p.text_muted));
+                                    ui.label(v);
+                                    ui.end_row();
+                                }
+                            });
+                    });
+                }
+
+                if go_events_errors {
+                    self.show_events_filtered(&ctx, String::new(), true);
+                }
+                if let Some(t) = go {
+                    for anc in ancestors(t) {
+                        self.expanded.insert(anc);
+                    }
+                    self.navigate(t);
+                }
             });
-        }
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new("Fai doppio clic su un elemento per aprirlo.")
-                .small()
-                .weak(),
-        );
-        if let Some(c) = go {
-            self.expanded.insert(node);
-            self.navigate(c);
-        }
     }
 
     fn page_devices(&mut self, ui: &mut Ui) {
-        if self.devices_task.busy() && !self.devices_loaded {
+        let p = pal(ui);
+        let problems = self.device_problems();
+        let sub = if problems > 0 {
+            format!(
+                "{} dispositivi · {problems} con problemi",
+                self.devices.len()
+            )
+        } else {
+            format!("{} dispositivi · tutti funzionanti", self.devices.len())
+        };
+        page_header(ui, "🖥", IC_TEAL, "Gestione dispositivi", &sub);
+        if !self.devices_loaded {
             ui.spinner();
             return;
         }
         let host = self
             .overview
-            .rows
-            .first()
-            .map(|r| r.1.clone())
-            .unwrap_or_else(|| "Computer".into());
-        egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-            ui.label(format!("💻 {host}"));
-            let mut cats: Vec<Category> = self.devices.iter().map(|d| d.category).collect();
-            cats.dedup();
-            for cat in cats {
-                let open = !self.dev_collapsed.contains(&cat);
-                let has_problem = self
-                    .devices
-                    .iter()
-                    .any(|d| d.category == cat && d.problem.is_some());
-                ui.horizontal(|ui| {
-                    ui.add_space(14.0);
-                    let arrow = if open { "⏷" } else { "⏵" };
-                    let r =
-                        ui.add(egui::Label::new(RichText::new(arrow).weak()).sense(Sense::click()));
-                    let l = ui.selectable_label(false, format!("{} {}", cat.icon(), cat.label()));
-                    if r.clicked() || l.double_clicked() || l.clicked() {
-                        if open {
-                            self.dev_collapsed.remove(&cat);
-                            self.dev_collapsed.insert(cat);
-                        } else {
-                            self.dev_collapsed.remove(&cat);
+            .get("Nome computer")
+            .unwrap_or("Computer")
+            .to_string();
+        let mut open_props = None;
+        content_frame(ui).show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    tree_row(ui, 0, Some(true), "💻", IC_BLUE, &host, false, None, None);
+                    let mut cats: Vec<Category> = self.devices.iter().map(|d| d.category).collect();
+                    cats.dedup();
+                    for cat in cats {
+                        let open = !self.dev_collapsed.contains(&cat);
+                        let count = self.devices.iter().filter(|d| d.category == cat).count();
+                        let has_problem = self
+                            .devices
+                            .iter()
+                            .any(|d| d.category == cat && d.problem.is_some());
+                        let row = tree_row(
+                            ui,
+                            1,
+                            Some(open),
+                            cat.icon(),
+                            category_color(cat),
+                            cat.label(),
+                            false,
+                            has_problem.then_some(("⚠", p.warn)),
+                            Some(count),
+                        );
+                        if row.toggle || row.resp.clicked() {
+                            if open {
+                                self.dev_collapsed.insert(cat);
+                            } else {
+                                self.dev_collapsed.remove(&cat);
+                            }
                         }
-                    }
-                    if has_problem && !open {
-                        ui.label(RichText::new("⚠").color(WARN));
+                        if !open {
+                            continue;
+                        }
+                        for (i, d) in self
+                            .devices
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, d)| d.category == cat)
+                        {
+                            let row = tree_row(
+                                ui,
+                                2,
+                                None,
+                                cat.icon(),
+                                category_color(cat),
+                                &d.name,
+                                self.dev_selected == Some(i),
+                                d.problem.is_some().then_some(("⚠", p.warn)),
+                                None,
+                            );
+                            if row.resp.clicked() {
+                                self.dev_selected = Some(i);
+                            }
+                            if row.resp.double_clicked() {
+                                open_props = Some(i);
+                            }
+                            row.resp.context_menu(|ui| {
+                                if ui.button("📝  Proprietà").clicked() {
+                                    open_props = Some(i);
+                                    ui.close();
+                                }
+                            });
+                        }
                     }
                 });
-                if !open {
-                    continue;
-                }
-                for (i, d) in self
-                    .devices
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, d)| d.category == cat)
-                {
-                    ui.horizontal(|ui| {
-                        ui.add_space(46.0);
-                        if d.problem.is_some() {
-                            ui.label(RichText::new("⚠").color(WARN));
-                        }
-                        let r = ui.selectable_label(
-                            self.dev_selected == Some(i),
-                            format!("{} {}", cat.icon(), d.name),
-                        );
-                        if r.clicked() {
-                            self.dev_selected = Some(i);
-                        }
-                        if r.double_clicked() {
-                            self.dev_props = Some((i, 0));
-                        }
-                        r.context_menu(|ui| {
-                            if ui.button("Proprietà").clicked() {
-                                self.dev_props = Some((i, 0));
-                                ui.close();
-                            }
-                        });
-                    });
-                }
-            }
         });
+        if let Some(i) = open_props {
+            self.dev_selected = Some(i);
+            self.dev_props = Some((i, 0));
+        }
+        // Keyboard: Enter opens Properties.
+        if self.dev_selected.is_some()
+            && no_text_focus(ui)
+            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+        {
+            self.dev_props = self.dev_selected.map(|i| (i, 0));
+        }
     }
 
     fn device_window(&mut self, ctx: &egui::Context) {
@@ -735,84 +1115,110 @@ impl WinPanApp {
             return;
         };
         let mut open = true;
+        let mut close = false;
         egui::Window::new(format!("Proprietà - {}", d.name))
             .id(egui::Id::unique("dev_props"))
-            .default_pos([320.0, 110.0])
+            .default_pos([340.0, 110.0])
             .open(&mut open)
-            .default_width(460.0)
+            .default_width(470.0)
             .collapsible(false)
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    for (n, t) in ["Generale", "Driver", "Dettagli"].iter().enumerate() {
-                        ui.selectable_value(&mut tab, n, *t);
-                    }
-                });
-                ui.separator();
+                let p = pal(ui);
+                tabs(ui, &mut tab, &["Generale", "Driver", "Dettagli"]);
+                ui.add_space(6.0);
                 match tab {
                     0 => {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(d.category.icon()).size(28.0));
-                            ui.label(RichText::new(&d.name).strong());
-                        });
-                        ui.add_space(6.0);
-                        egui::Grid::new("dev_gen").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
-                            ui.label("Tipo dispositivo:");
-                            ui.label(d.category.label());
-                            ui.end_row();
-                            ui.label("Produttore:");
-                            ui.label(if d.manufacturer.is_empty() { "Sconosciuto" } else { &d.manufacturer });
-                            ui.end_row();
-                            ui.label("Posizione:");
-                            ui.label(&d.location);
-                            ui.end_row();
+                            ui.label(
+                                RichText::new(d.category.icon())
+                                    .size(30.0)
+                                    .color(category_color(d.category)),
+                            );
+                            ui.label(RichText::new(&d.name).strong().size(15.0));
                         });
                         ui.add_space(8.0);
+                        egui::Grid::new("dev_gen")
+                            .num_columns(2)
+                            .spacing([16.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("Tipo dispositivo:").color(p.text_muted));
+                                ui.label(d.category.label());
+                                ui.end_row();
+                                ui.label(RichText::new("Produttore:").color(p.text_muted));
+                                ui.label(if d.manufacturer.is_empty() {
+                                    "Sconosciuto"
+                                } else {
+                                    &d.manufacturer
+                                });
+                                ui.end_row();
+                                ui.label(RichText::new("Posizione:").color(p.text_muted));
+                                ui.label(if d.location.is_empty() { "—" } else { &d.location });
+                                ui.end_row();
+                            });
+                        ui.add_space(10.0);
                         ui.label("Stato dispositivo");
-                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                        card_frame(ui).show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            if d.problem.is_some() {
-                                ui.label(RichText::new(d.status_text()).color(WARN));
-                            } else {
-                                ui.label(d.status_text());
+                            match &d.problem {
+                                Some(_) => {
+                                    ui.label(RichText::new(format!("⚠  {}", d.status_text())).color(p.warn));
+                                }
+                                None => {
+                                    ui.label(RichText::new(format!("✔  {}", d.status_text())).color(p.ok));
+                                }
                             }
                         });
                     }
                     1 => {
-                        egui::Grid::new("dev_drv").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
-                            ui.label("Driver (modulo kernel):");
-                            ui.label(d.driver.clone().unwrap_or_else(|| "Nessuno".into()));
-                            ui.end_row();
-                            ui.label("Versione driver:");
-                            ui.label(d.driver_version().unwrap_or_else(|| "Incluso nel kernel".into()));
-                            ui.end_row();
-                            ui.label("Fornitore driver:");
-                            ui.label("Kernel Linux");
-                            ui.end_row();
-                        });
-                        ui.add_space(6.0);
-                        ui.label(
-                            RichText::new(
-                                "Su Linux i driver fanno parte del kernel e si aggiornano con il sistema: \
-                                 non serve installarli a mano come su Windows.",
-                            )
-                            .small()
-                            .weak(),
+                        egui::Grid::new("dev_drv")
+                            .num_columns(2)
+                            .spacing([16.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("Driver (modulo kernel):").color(p.text_muted));
+                                ui.label(d.driver.clone().unwrap_or_else(|| "Nessuno".into()));
+                                ui.end_row();
+                                ui.label(RichText::new("Versione driver:").color(p.text_muted));
+                                ui.label(
+                                    d.driver_version()
+                                        .unwrap_or_else(|| "Incluso nel kernel".into()),
+                                );
+                                ui.end_row();
+                                ui.label(RichText::new("Fornitore driver:").color(p.text_muted));
+                                ui.label("Kernel Linux");
+                                ui.end_row();
+                            });
+                        ui.add_space(8.0);
+                        info_banner(
+                            ui,
+                            "ℹ",
+                            "Su Linux i driver fanno parte del kernel e si aggiornano insieme al sistema: \
+                             di solito non serve installarli a mano come su Windows.",
                         );
                     }
                     _ => {
                         egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                            egui::Grid::new("dev_det").num_columns(2).striped(true).spacing([16.0, 4.0]).show(ui, |ui| {
-                                for (k, v) in &d.details {
-                                    ui.label(k);
-                                    ui.add(egui::Label::new(v).selectable(true));
-                                    ui.end_row();
-                                }
-                            });
+                            egui::Grid::new("dev_det")
+                                .num_columns(2)
+                                .striped(true)
+                                .spacing([16.0, 5.0])
+                                .show(ui, |ui| {
+                                    for (k, v) in &d.details {
+                                        ui.label(RichText::new(k).color(p.text_muted));
+                                        ui.add(egui::Label::new(v).selectable(true));
+                                        ui.end_row();
+                                    }
+                                });
                         });
                     }
                 }
+                ui.add_space(8.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    if ui.button("   OK   ").clicked() {
+                        close = true;
+                    }
+                });
             });
-        self.dev_props = if open { Some((i, tab)) } else { None };
+        self.dev_props = if open && !close { Some((i, tab)) } else { None };
     }
 
     fn sorted_services(&self) -> Vec<&Service> {
@@ -829,7 +1235,7 @@ impl WinPanApp {
         let (col, asc) = self.svc_sort;
         v.sort_by(|a, b| {
             let o = match col {
-                SvcSort::Name => a.name.cmp(&b.name),
+                SvcSort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
                 SvcSort::Description => a.description.cmp(&b.description),
                 SvcSort::Status => a.status().cmp(b.status()).then(a.name.cmp(&b.name)),
                 SvcSort::Startup => a.startup().cmp(b.startup()).then(a.name.cmp(&b.name)),
@@ -841,6 +1247,17 @@ impl WinPanApp {
 
     fn page_services(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        let p = pal(ui);
+        let running = self.services.iter().filter(|s| s.is_running()).count();
+        let failed = self.failed_services().len();
+        let mut sub = format!("{} servizi · {running} in esecuzione", self.services.len());
+        if failed > 0 {
+            sub.push_str(&format!(
+                " · {}",
+                plural(failed, "non riuscito", "non riusciti")
+            ));
+        }
+        page_header(ui, "⚙", IC_GREEN, "Servizi (locali)", &sub);
         if let Some(e) = &self.services_error {
             error_box(ui, "Impossibile leggere l'elenco dei servizi", e);
             return;
@@ -850,18 +1267,52 @@ impl WinPanApp {
             return;
         }
         ui.horizontal(|ui| {
-            ui.label("🔍");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.svc_filter)
-                    .hint_text("Cerca servizio…")
-                    .desired_width(220.0),
-            );
+            search_box(ui, &mut self.svc_filter, "Cerca servizio…", 240.0);
             if self.svc_action.busy() {
                 ui.spinner();
-                ui.label("Operazione in corso…");
+                ui.label(
+                    RichText::new(
+                        "Operazione in corso… (potrebbe comparire la richiesta della password)",
+                    )
+                    .color(p.text_muted),
+                );
             }
         });
-        ui.add_space(4.0);
+        ui.add_space(6.0);
+
+        let list = self.sorted_services();
+        let mut scroll_local: Option<usize> = None;
+        // Keyboard: ↑/↓ move, Enter opens Properties.
+        let mut key_sel: Option<String> = None;
+        if no_text_focus(ui) && !list.is_empty() {
+            let cur = self
+                .svc_selected
+                .as_ref()
+                .and_then(|n| list.iter().position(|s| &s.name == n));
+            let (up, down, enter) = ui.input(|i| {
+                (
+                    i.key_pressed(egui::Key::ArrowUp),
+                    i.key_pressed(egui::Key::ArrowDown),
+                    i.key_pressed(egui::Key::Enter),
+                )
+            });
+            let next = match (cur, up, down) {
+                (None, _, true) | (None, true, _) => Some(0),
+                (Some(c), true, _) => Some(c.saturating_sub(1)),
+                (Some(c), _, true) => Some((c + 1).min(list.len() - 1)),
+                _ => None,
+            };
+            if let Some(n) = next {
+                key_sel = Some(list[n].name.clone());
+                scroll_local = Some(n);
+            }
+            if enter && let Some(n) = &self.svc_selected {
+                let n = n.clone();
+                drop(list);
+                self.open_service_props(&ctx, n);
+                return;
+            }
+        }
 
         // "Estesa" view: description of the selected service on the left, like Windows.
         let selected = self
@@ -872,22 +1323,32 @@ impl WinPanApp {
         let mut action: Option<(Action, String)> = None;
         let mut props: Option<String> = None;
         let mut events: Option<String> = None;
-        let show_extended = ui.available_width() > 640.0;
-        if show_extended {
+        if ui.available_width() > 640.0 {
             egui::Panel::left("svc_extended")
                 .resizable(false)
-                .exact_size(190.0)
+                .exact_size(185.0)
+                .frame(egui::Frame::new().inner_margin(egui::Margin {
+                    left: 0,
+                    right: 10,
+                    top: 0,
+                    bottom: 0,
+                }))
                 .show(ui, |ui| match &selected {
                     None => {
                         ui.label(
                             RichText::new(
-                                "Seleziona un elemento per visualizzarne la descrizione.",
+                                "Seleziona un servizio per visualizzarne la descrizione.",
                             )
-                            .weak(),
+                            .color(p.text_muted),
                         );
                     }
                     Some(s) => {
-                        ui.label(RichText::new(s.display_name()).strong().size(15.0));
+                        ui.label(RichText::new(s.display_name()).strong().size(16.0));
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            status_dot(ui, s, p);
+                            ui.label(s.status());
+                        });
                         ui.add_space(6.0);
                         if s.is_running() {
                             if ui.link("Arresta il servizio").clicked() {
@@ -899,131 +1360,169 @@ impl WinPanApp {
                         } else if ui.link("Avvia il servizio").clicked() {
                             action = Some((Action::Start, s.name.clone()));
                         }
-                        ui.add_space(8.0);
+                        if s.active_state == "failed"
+                            && ui.link("Perché non funziona? (eventi)").clicked()
+                        {
+                            events = Some(s.name.clone());
+                        }
+                        ui.add_space(10.0);
                         ui.label(RichText::new("Descrizione:").strong());
                         ui.label(if s.description.is_empty() {
                             "(nessuna descrizione)"
                         } else {
                             &s.description
                         });
-                        ui.add_space(6.0);
-                        ui.label(format!("Unità: {}", s.name));
-                        ui.label(format!("Stato: {}", s.status()));
-                        ui.label(format!("Tipo di avvio: {}", s.startup()));
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(format!("Unità: {}", s.name)).color(p.text_muted));
+                        ui.label(
+                            RichText::new(format!("Tipo di avvio: {}", s.startup()))
+                                .color(p.text_muted),
+                        );
                     }
                 });
         }
 
-        let list = self.sorted_services();
         let mut clicked: Option<String> = None;
         let mut sort_click: Option<SvcSort> = None;
         let (cur_col, cur_asc) = self.svc_sort;
-        let sel = self.svc_selected.clone();
+        let sel = key_sel.clone().or_else(|| self.svc_selected.clone());
         let busy = self.svc_action.busy();
-        let w = ui.available_width();
-        ui.scope(|ui| {
-            TableBuilder::new(ui)
+        let scroll_to = scroll_local;
+        content_frame(ui).show(ui, |ui| {
+            let w = ui.available_width() - 32.0;
+            let mut tb = TableBuilder::new(ui)
                 .striped(true)
                 .resizable(true)
                 .sense(Sense::click())
                 .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                .column(Column::initial(w * 0.32).at_least(80.0).clip(true))
-                .column(Column::initial(w * 0.36).at_least(80.0).clip(true))
-                .column(Column::initial(w * 0.14).at_least(60.0).clip(true))
-                .column(Column::remainder().at_least(80.0).clip(true))
-                .header(22.0, |mut h| {
-                    for (col, title) in [
-                        (SvcSort::Name, "Nome"),
-                        (SvcSort::Description, "Descrizione"),
-                        (SvcSort::Status, "Stato"),
-                        (SvcSort::Startup, "Tipo di avvio"),
-                    ] {
-                        h.col(|ui| {
-                            let arrow = if col == cur_col {
-                                if cur_asc { " ⏶" } else { " ⏷" }
-                            } else {
-                                ""
-                            };
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new(format!("{title}{arrow}")).strong(),
-                                    )
-                                    .frame(false),
+                .column(Column::initial(w * 0.29).at_least(80.0).clip(true))
+                .column(Column::initial(w * 0.31).at_least(80.0).clip(true))
+                .column(
+                    Column::initial((w * 0.19).max(118.0))
+                        .at_least(60.0)
+                        .clip(true),
+                )
+                .column(Column::remainder().at_least(80.0).clip(true));
+            if let Some(r) = scroll_to {
+                tb = tb.scroll_to_row(r, None);
+            }
+            tb.header(ROW_H, |mut h| {
+                for (col, title) in [
+                    (SvcSort::Name, "Nome"),
+                    (SvcSort::Description, "Descrizione"),
+                    (SvcSort::Status, "Stato"),
+                    (SvcSort::Startup, "Tipo di avvio"),
+                ] {
+                    h.col(|ui| {
+                        let arrow = if col == cur_col {
+                            if cur_asc { "  ⏶" } else { "  ⏷" }
+                        } else {
+                            ""
+                        };
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(format!("{title}{arrow}")).strong(),
                                 )
+                                .frame(false),
+                            )
+                            .on_hover_text("Fai clic per ordinare")
+                            .clicked()
+                        {
+                            sort_click = Some(col);
+                        }
+                    });
+                }
+            })
+            .body(|body| {
+                body.rows(ROW_H, list.len(), |mut row| {
+                    let s = list[row.index()];
+                    row.set_selected(sel.as_deref() == Some(s.name.as_str()));
+                    row.col(|ui| {
+                        icon_label(
+                            ui,
+                            RichText::new("⚙").color(IC_GRAY),
+                            RichText::new(&s.name),
+                        );
+                    });
+                    row.col(|ui| {
+                        ui.label(&s.description);
+                    });
+                    row.col(|ui| {
+                        status_dot(ui, s, p);
+                        let color = match s.active_state.as_str() {
+                            "failed" => p.error,
+                            _ => ui.visuals().text_color(),
+                        };
+                        ui.label(RichText::new(s.status()).color(color));
+                    });
+                    row.col(|ui| {
+                        ui.label(
+                            RichText::new(s.startup()).color(if s.file_state == "enabled" {
+                                ui.visuals().text_color()
+                            } else {
+                                p.text_muted
+                            }),
+                        );
+                    });
+                    let r = row.response();
+                    if r.clicked() {
+                        clicked = Some(s.name.clone());
+                    }
+                    if r.double_clicked() {
+                        props = Some(s.name.clone());
+                    }
+                    r.context_menu(|ui| {
+                        clicked = Some(s.name.clone());
+                        ui.add_enabled_ui(!busy, |ui| {
+                            for (a, g) in [
+                                (Action::Start, "▶"),
+                                (Action::Stop, "⏹"),
+                                (Action::Restart, "🔄"),
+                            ] {
+                                let enabled = (a == Action::Start) != s.is_running();
+                                if ui
+                                    .add_enabled(
+                                        enabled,
+                                        egui::Button::new(format!("{g}  {}", a.label())),
+                                    )
+                                    .clicked()
+                                {
+                                    action = Some((a, s.name.clone()));
+                                    ui.close();
+                                }
+                            }
+                            ui.separator();
+                            if ui
+                                .button(format!("⏩  {}", Action::Enable.label()))
                                 .clicked()
                             {
-                                sort_click = Some(col);
+                                action = Some((Action::Enable, s.name.clone()));
+                                ui.close();
+                            }
+                            if ui
+                                .button(format!("🚫  {}", Action::Disable.label()))
+                                .clicked()
+                            {
+                                action = Some((Action::Disable, s.name.clone()));
+                                ui.close();
                             }
                         });
-                    }
-                })
-                .body(|body| {
-                    body.rows(20.0, list.len(), |mut row| {
-                        let s = list[row.index()];
-                        row.set_selected(sel.as_deref() == Some(s.name.as_str()));
-                        row.col(|ui| {
-                            ui.label(format!("⚙ {}", s.name));
-                        });
-                        row.col(|ui| {
-                            ui.label(&s.description);
-                        });
-                        row.col(|ui| {
-                            let color = match s.active_state.as_str() {
-                                "failed" => Color32::from_rgb(200, 30, 30),
-                                "active" => Color32::from_rgb(0, 120, 60),
-                                _ => ui.visuals().weak_text_color(),
-                            };
-                            ui.label(RichText::new(s.status()).color(color));
-                        });
-                        row.col(|ui| {
-                            ui.label(s.startup());
-                        });
-                        let r = row.response();
-                        if r.clicked() {
-                            clicked = Some(s.name.clone());
+                        ui.separator();
+                        if ui.button("📋  Visualizza eventi").clicked() {
+                            events = Some(s.name.clone());
+                            ui.close();
                         }
-                        if r.double_clicked() {
+                        if ui.button("📝  Proprietà").clicked() {
                             props = Some(s.name.clone());
+                            ui.close();
                         }
-                        r.context_menu(|ui| {
-                            clicked = Some(s.name.clone());
-                            ui.add_enabled_ui(!busy, |ui| {
-                                for a in [Action::Start, Action::Stop, Action::Restart] {
-                                    let enabled = (a == Action::Start) != s.is_running();
-                                    if ui
-                                        .add_enabled(enabled, egui::Button::new(a.label()))
-                                        .clicked()
-                                    {
-                                        action = Some((a, s.name.clone()));
-                                        ui.close();
-                                    }
-                                }
-                                ui.separator();
-                                if ui.button(Action::Enable.label()).clicked() {
-                                    action = Some((Action::Enable, s.name.clone()));
-                                    ui.close();
-                                }
-                                if ui.button(Action::Disable.label()).clicked() {
-                                    action = Some((Action::Disable, s.name.clone()));
-                                    ui.close();
-                                }
-                            });
-                            ui.separator();
-                            if ui.button("Visualizza eventi").clicked() {
-                                events = Some(s.name.clone());
-                                ui.close();
-                            }
-                            if ui.button("Proprietà").clicked() {
-                                props = Some(s.name.clone());
-                                ui.close();
-                            }
-                        });
                     });
                 });
+            });
         });
 
-        if let Some(c) = clicked {
+        if let Some(c) = clicked.or(key_sel) {
             self.svc_selected = Some(c);
         }
         if let Some(col) = sort_click {
@@ -1040,13 +1539,14 @@ impl WinPanApp {
             self.open_service_props(&ctx, n);
         }
         if let Some(n) = events {
-            self.show_service_events(&ctx, n);
+            self.show_events_filtered(&ctx, n, false);
         }
     }
 
     fn service_window(&mut self, ctx: &egui::Context) {
         let Some(p) = &mut self.svc_props else { return };
         let mut open = true;
+        let mut close = false;
         let mut action: Option<Action> = None;
         let name = p.name.clone();
         let svc = self
@@ -1058,24 +1558,23 @@ impl WinPanApp {
         let busy = self.svc_action.busy();
         egui::Window::new(format!("Proprietà - {name}"))
             .id(egui::Id::unique("svc_props"))
-            .default_pos([320.0, 90.0])
+            .default_pos([340.0, 90.0])
             .open(&mut open)
-            .default_width(480.0)
+            .default_width(500.0)
             .collapsible(false)
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut p.tab, 0, "Generale");
-                    ui.selectable_value(&mut p.tab, 1, "Dipendenze");
-                });
-                ui.separator();
+                let pl = pal(ui);
+                tabs(ui, &mut p.tab, &["Generale", "Dipendenze"]);
+                ui.add_space(6.0);
                 if let Some(e) = &p.error {
-                    ui.colored_label(Color32::RED, e);
+                    error_box(ui, "Impossibile leggere le proprietà", e);
                     return;
                 }
                 let Some(d) = &p.details else {
                     ui.spinner();
                     return;
                 };
+                let k = |t: &str| RichText::new(t).color(pl.text_muted);
                 if p.tab == 0 {
                     let exec = d
                         .get("ExecStart")
@@ -1086,72 +1585,83 @@ impl WinPanApp {
                         .to_string();
                     egui::Grid::new("svc_gen")
                         .num_columns(2)
-                        .spacing([16.0, 6.0])
+                        .spacing([16.0, 7.0])
                         .show(ui, |ui| {
-                            ui.label("Nome servizio:");
+                            ui.label(k("Nome servizio:"));
                             ui.add(egui::Label::new(d.get("Id")).selectable(true));
                             ui.end_row();
-                            ui.label("Nome visualizzato:");
+                            ui.label(k("Nome visualizzato:"));
                             ui.label(d.get("Description"));
                             ui.end_row();
-                            ui.label("Percorso eseguibile:");
+                            ui.label(k("Percorso eseguibile:"));
                             ui.add(
-                                egui::Label::new(if exec.is_empty() { "—" } else { &exec })
-                                    .selectable(true)
-                                    .wrap(),
+                                egui::Label::new(
+                                    RichText::new(if exec.is_empty() { "—" } else { &exec })
+                                        .monospace(),
+                                )
+                                .selectable(true)
+                                .wrap(),
                             );
                             ui.end_row();
-                            ui.label("File di configurazione:");
-                            ui.add(egui::Label::new(d.get("FragmentPath")).selectable(true));
+                            ui.label(k("File di configurazione:"));
+                            ui.add(
+                                egui::Label::new(RichText::new(d.get("FragmentPath")).monospace())
+                                    .selectable(true),
+                            );
                             ui.end_row();
-                            ui.label("Tipo di avvio:");
-                            ui.label(services::startup_label(d.get("UnitFileState")));
+                            ui.label(k("Tipo di avvio:"));
+                            ui.add_enabled_ui(!busy, |ui| {
+                                let enabled = d.get("UnitFileState") == "enabled";
+                                let mut choice = enabled;
+                                egui::ComboBox::from_id_salt("startup")
+                                    .selected_text(services::startup_label(d.get("UnitFileState")))
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut choice, true, "Automatico");
+                                        ui.selectable_value(&mut choice, false, "Disabilitato");
+                                    });
+                                if choice != enabled {
+                                    action = Some(if choice {
+                                        Action::Enable
+                                    } else {
+                                        Action::Disable
+                                    });
+                                }
+                            });
                             ui.end_row();
                         });
                     ui.add_space(4.0);
-                    ui.add_enabled_ui(!busy, |ui| {
-                        ui.horizontal(|ui| {
-                            if d.get("UnitFileState") != "enabled"
-                                && ui.button("Imposta Automatico").clicked()
-                            {
-                                action = Some(Action::Enable);
-                            }
-                            if d.get("UnitFileState") == "enabled"
-                                && ui.button("Imposta Disabilitato").clicked()
-                            {
-                                action = Some(Action::Disable);
-                            }
-                        });
-                    });
                     ui.separator();
                     egui::Grid::new("svc_state")
                         .num_columns(2)
-                        .spacing([16.0, 6.0])
+                        .spacing([16.0, 7.0])
                         .show(ui, |ui| {
-                            ui.label("Stato servizio:");
-                            ui.strong(svc.status());
+                            ui.label(k("Stato servizio:"));
+                            ui.horizontal(|ui| {
+                                status_dot(ui, &svc, pl);
+                                ui.strong(svc.status());
+                            });
                             ui.end_row();
                             let pid = d.get("MainPID");
                             if !pid.is_empty() && pid != "0" {
-                                ui.label("PID:");
+                                ui.label(k("PID:"));
                                 ui.label(pid);
                                 ui.end_row();
                             }
                             let since = d.get("ActiveEnterTimestamp");
                             if !since.is_empty() {
-                                ui.label("Attivo dal:");
+                                ui.label(k("Attivo dal:"));
                                 ui.label(since);
                                 ui.end_row();
                             }
                             if let Ok(mem) = d.get("MemoryCurrent").parse::<u64>()
                                 && mem < u64::MAX / 2
                             {
-                                ui.label("Memoria:");
+                                ui.label(k("Memoria:"));
                                 ui.label(human_size(mem));
                                 ui.end_row();
                             }
                             let user = d.get("User");
-                            ui.label("Account:");
+                            ui.label(k("Account:"));
                             ui.label(if user.is_empty() {
                                 "root (Sistema locale)"
                             } else {
@@ -1159,24 +1669,24 @@ impl WinPanApp {
                             });
                             ui.end_row();
                         });
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                     ui.add_enabled_ui(!busy, |ui| {
                         ui.horizontal(|ui| {
                             let running = svc.is_running();
                             if ui
-                                .add_enabled(!running, egui::Button::new("Avvia"))
+                                .add_enabled(!running, egui::Button::new("▶  Avvia"))
                                 .clicked()
                             {
                                 action = Some(Action::Start);
                             }
                             if ui
-                                .add_enabled(running, egui::Button::new("Arresta"))
+                                .add_enabled(running, egui::Button::new("⏹  Arresta"))
                                 .clicked()
                             {
                                 action = Some(Action::Stop);
                             }
                             if ui
-                                .add_enabled(running, egui::Button::new("Riavvia"))
+                                .add_enabled(running, egui::Button::new("🔄  Riavvia"))
                                 .clicked()
                             {
                                 action = Some(Action::Restart);
@@ -1186,12 +1696,13 @@ impl WinPanApp {
                             }
                         });
                     });
+                    ui.add_space(4.0);
                     ui.label(
                         RichText::new(
-                            "Le modifiche possono richiedere la password di amministratore.",
+                            "🔒 Le modifiche possono richiedere la password di amministratore.",
                         )
                         .small()
-                        .weak(),
+                        .color(pl.text_muted),
                     );
                 } else {
                     let mut deps = d.list("Requires");
@@ -1204,11 +1715,17 @@ impl WinPanApp {
                     ui.label("I seguenti componenti di sistema dipendono da questo servizio:");
                     list_box(ui, "rdeps", &rdeps);
                 }
+                ui.add_space(8.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    if ui.button("   OK   ").clicked() {
+                        close = true;
+                    }
+                });
             });
         if let Some(a) = action {
             self.service_action(ctx, a, name);
         }
-        if !open {
+        if !open || close {
             self.svc_props = None;
         }
     }
@@ -1228,48 +1745,71 @@ impl WinPanApp {
 
     fn page_events(&mut self, ui: &mut Ui, log: Log) {
         let ctx = ui.ctx().clone();
+        let p = pal(ui);
+        let list_len = self.filtered_events().len();
+        let mut sub = format!("Numero di eventi: {list_len}");
+        if self.events.len() >= self.query.limit {
+            sub.push_str(&format!(" (ultimi {})", self.query.limit));
+        }
+        let (g, c) = Node::EventLog(log).icon();
+        page_header(ui, g, c, log.label(), &sub);
+
+        if !self.journal_full_access && log != Log::User {
+            info_banner(
+                ui,
+                "ℹ",
+                "Stai vedendo solo una parte degli eventi. Per vederli tutti aggiungi il tuo utente al gruppo \
+                 \"systemd-journal\" con il comando qui sotto, poi esci e rientra nella sessione.",
+            );
+            ui.horizontal(|ui| {
+                let cmd = "sudo usermod -aG systemd-journal $USER";
+                ui.label(RichText::new(cmd).monospace());
+                if ui.small_button("📋 Copia comando").clicked() {
+                    ctx.copy_text(cmd.into());
+                    self.status = "Comando copiato negli appunti".into();
+                }
+            });
+            ui.add_space(4.0);
+        }
+
         let mut apply = false;
-        egui::Frame::group(ui.style()).show(ui, |ui| {
+        card_frame(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
-                ui.label("Registrato:");
+                ui.label(RichText::new("Registrato:").color(p.text_muted));
                 egui::ComboBox::from_id_salt("since")
                     .selected_text(self.query.since.label())
                     .show_ui(ui, |ui| {
                         for s in Since::ALL {
-                            if ui
+                            apply |= ui
                                 .selectable_value(&mut self.query.since, s, s.label())
-                                .changed()
-                            {
-                                apply = true;
-                            }
+                                .changed();
                         }
                     });
-                ui.separator();
-                ui.label("Livello evento:");
+                ui.add_space(8.0);
+                ui.label(RichText::new("Livello:").color(p.text_muted));
                 for l in Level::ALL {
                     let r = ui.checkbox(
                         &mut self.query.levels[l.index()],
-                        RichText::new(format!("{} {}", l.icon(), l.label())).color(l.color()),
+                        (
+                            RichText::new(l.icon()).color(level_color(l, p)),
+                            RichText::new(l.label()),
+                        ),
                     );
                     apply |= r.changed();
                 }
             });
-            ui.horizontal(|ui| {
-                ui.label("Servizio/unità:");
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Servizio/unità:").color(p.text_muted));
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut self.query.unit)
                         .hint_text("es. NetworkManager.service")
-                        .desired_width(200.0),
+                        .desired_width(210.0),
                 );
                 if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     apply = true;
                 }
-                ui.label("Cerca nel testo:");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.ev_search)
-                        .hint_text("parole chiave…")
-                        .desired_width(180.0),
-                );
+                search_box(ui, &mut self.ev_search, "Cerca nel testo…", 200.0);
                 if ui.button("Applica filtro").clicked() {
                     apply = true;
                 }
@@ -1282,107 +1822,160 @@ impl WinPanApp {
             self.query.log = log;
             self.reload_events(&ctx);
         }
+        ui.add_space(6.0);
 
         if let Some(e) = &self.events_error {
-            error_box(
-                ui,
-                "Impossibile leggere il registro",
-                &format!(
-                    "{e}\n\nSuggerimento: per leggere i registri di sistema l'utente deve far parte del gruppo \
-                     'systemd-journal' o 'adm' (sudo usermod -aG systemd-journal $USER, poi riaccedi)."
-                ),
-            );
+            error_box(ui, "Impossibile leggere il registro", e);
             return;
         }
 
         let list = self.filtered_events();
+        let mut scroll_local: Option<usize> = None;
+
+        // Level summary chips, like the Event Viewer overview.
         ui.horizontal(|ui| {
-            ui.strong(log.label());
-            ui.label(format!("   Numero di eventi: {}", list.len()));
-            if self.events.len() >= self.query.limit {
-                ui.label(
-                    RichText::new(format!("(mostrati gli ultimi {})", self.query.limit)).weak(),
-                );
+            for l in [
+                Level::Critical,
+                Level::Error,
+                Level::Warning,
+                Level::Information,
+            ] {
+                let n = list.iter().filter(|e| e.level == l).count();
+                if n > 0 {
+                    chip(
+                        ui,
+                        l.icon(),
+                        level_color(l, p),
+                        &format!("{n} {}", l.label()),
+                    );
+                }
+            }
+            if list.is_empty() && !self.events_task.busy() {
+                ui.label(RichText::new("Nessun evento con questi filtri.").color(p.text_muted));
             }
         });
+        ui.add_space(4.0);
 
-        let selected = self.ev_selected.and_then(|i| list.get(i).copied()).cloned();
+        // Keyboard navigation.
+        let mut key_sel = None;
+        if no_text_focus(ui) && !list.is_empty() {
+            let (up, down) = ui.input(|i| {
+                (
+                    i.key_pressed(egui::Key::ArrowUp),
+                    i.key_pressed(egui::Key::ArrowDown),
+                )
+            });
+            key_sel = match (self.ev_selected, up, down) {
+                (None, _, true) | (None, true, _) => Some(0),
+                (Some(c), true, _) => Some(c.saturating_sub(1)),
+                (Some(c), _, true) => Some((c + 1).min(list.len() - 1)),
+                _ => None,
+            };
+            scroll_local = key_sel;
+        }
+        let sel = key_sel.or(self.ev_selected);
+        let selected = sel.and_then(|i| list.get(i).copied()).cloned();
         egui::Panel::bottom("ev_detail")
             .resizable(true)
-            .default_size(220.0)
-            .min_size(80.0)
+            .default_size(250.0)
+            .min_size(90.0)
+            .frame(egui::Frame::new().inner_margin(egui::Margin {
+                left: 0,
+                right: 0,
+                top: 8,
+                bottom: 0,
+            }))
             .show(ui, |ui| match &selected {
                 None => {
-                    ui.label(RichText::new("Seleziona un evento per vederne i dettagli.").weak());
+                    card_frame(ui).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            RichText::new("Seleziona un evento per vederne i dettagli.")
+                                .color(p.text_muted),
+                        );
+                    });
                 }
                 Some(ev) => event_details(ui, ev),
             });
 
         let mut clicked = None;
-        let sel = self.ev_selected;
-        let w = ui.available_width();
-        ui.scope(|ui| {
-            TableBuilder::new(ui)
+        let scroll_to = scroll_local;
+        content_frame(ui).show(ui, |ui| {
+            let w = ui.available_width() - 40.0;
+            let mut tb = TableBuilder::new(ui)
                 .striped(true)
                 .resizable(true)
                 .sense(Sense::click())
                 .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                .column(Column::initial(w * 0.14).at_least(60.0).clip(true))
+                .column(
+                    Column::initial((w * 0.17).max(150.0))
+                        .at_least(80.0)
+                        .clip(true),
+                )
                 .column(Column::initial(w * 0.13).at_least(60.0).clip(true))
-                .column(Column::initial(w * 0.17).at_least(80.0).clip(true))
-                .column(Column::initial(w * 0.13).at_least(60.0).clip(true))
-                .column(Column::initial(w * 0.17).at_least(60.0).clip(true))
-                .column(Column::remainder().at_least(100.0).clip(true))
-                .header(22.0, |mut h| {
-                    for t in ["Livello", "Data e ora", "Origine", "Unità", "Messaggio"] {
-                        h.col(|ui| {
-                            ui.strong(t);
-                        });
-                    }
-                })
-                .body(|body| {
-                    body.rows(20.0, list.len(), |mut row| {
-                        let i = row.index();
-                        let ev = list[i];
-                        row.set_selected(sel == Some(i));
-                        row.col(|ui| {
-                            ui.label(
-                                RichText::new(format!("{} {}", ev.level.icon(), ev.level.label()))
-                                    .color(ev.level.color()),
-                            );
-                        });
-                        row.col(|ui| {
-                            ui.label(&ev.time);
-                        });
-                        row.col(|ui| {
-                            ui.label(&ev.source);
-                        });
-                        row.col(|ui| {
-                            ui.label(&ev.unit);
-                        });
-                        row.col(|ui| {
-                            ui.label(ev.message.lines().next().unwrap_or(""));
-                        });
-                        if row.response().clicked() {
-                            clicked = Some(i);
-                        }
+                .column(Column::initial(w * 0.16).at_least(60.0).clip(true))
+                .column(Column::remainder().at_least(100.0).clip(true));
+            if let Some(r) = scroll_to {
+                tb = tb.scroll_to_row(r, None);
+            }
+            tb.header(ROW_H, |mut h| {
+                for t in ["Livello", "Data e ora", "Origine", "Unità", "Messaggio"] {
+                    h.col(|ui| {
+                        ui.strong(t);
                     });
+                }
+            })
+            .body(|body| {
+                body.rows(ROW_H, list.len(), |mut row| {
+                    let i = row.index();
+                    let ev = list[i];
+                    row.set_selected(sel == Some(i));
+                    row.col(|ui| {
+                        icon_label(
+                            ui,
+                            RichText::new(ev.level.icon()).color(level_color(ev.level, p)),
+                            RichText::new(ev.level.label()),
+                        );
+                    });
+                    row.col(|ui| {
+                        ui.label(&ev.time);
+                    });
+                    row.col(|ui| {
+                        ui.label(&ev.source);
+                    });
+                    row.col(|ui| {
+                        ui.label(RichText::new(&ev.unit).color(p.text_muted));
+                    });
+                    row.col(|ui| {
+                        ui.label(ev.message.lines().next().unwrap_or(""));
+                    });
+                    if row.response().clicked() {
+                        clicked = Some(i);
+                    }
                 });
+            });
         });
-        if let Some(i) = clicked {
+        if let Some(i) = clicked.or(key_sel) {
             self.ev_selected = Some(i);
         }
     }
 
     fn page_disks(&mut self, ui: &mut Ui) {
-        egui::Frame::new()
-            .fill(Color32::from_rgb(255, 248, 220))
-            .stroke(Stroke::new(1.0, Color32::from_rgb(230, 200, 120)))
-            .inner_margin(6.0)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label("🔒 Modalità sola lettura: WinPan mostra dischi e partizioni ma non formatta, partiziona né monta nulla.");
-            });
-        ui.add_space(4.0);
+        let p = pal(ui);
+        let total: u64 = self.disks.iter().map(|d| d.volume.size).sum();
+        let sub = format!(
+            "{} dischi · {} in totale · sola lettura",
+            self.disks.len(),
+            human_size(total)
+        );
+        page_header(ui, "🖴", IC_PURPLE, "Gestione disco", &sub);
+        info_banner(
+            ui,
+            "🔒",
+            "Modalità sola lettura: WinPan mostra dischi e partizioni ma non formatta, partiziona né monta nulla.",
+        );
+        ui.add_space(6.0);
         if let Some(e) = &self.disks_error {
             error_box(ui, "Impossibile leggere i dischi", e);
             return;
@@ -1397,28 +1990,36 @@ impl WinPanApp {
         egui::Panel::bottom("disk_map")
             .resizable(true)
             .default_size(ui.available_height() * 0.55)
+            .frame(egui::Frame::new().inner_margin(egui::Margin {
+                left: 0,
+                right: 0,
+                top: 8,
+                bottom: 0,
+            }))
             .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink(false)
-                    .show(ui, |ui| {
-                        for d in &disks {
-                            if let Some(c) = disk_row(ui, d, self.disk_selected.as_deref()) {
-                                clicked = Some(c);
+                content_frame(ui).show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink(false)
+                        .show(ui, |ui| {
+                            for d in &disks {
+                                if let Some(c) = disk_row(ui, d, self.disk_selected.as_deref()) {
+                                    clicked = Some(c);
+                                }
+                                ui.add_space(8.0);
                             }
-                            ui.add_space(6.0);
-                        }
-                        ui.horizontal(|ui| {
-                            legend(ui, Color32::BLACK, "Non allocato");
-                            legend(ui, WIN_BLUE, "Partizione primaria");
-                            legend(ui, Color32::from_rgb(120, 60, 160), "Crittografata / LVM");
+                            ui.horizontal(|ui| {
+                                legend(ui, p.unallocated, "Non allocato");
+                                legend(ui, p.part_primary, "Partizione primaria");
+                                legend(ui, p.part_special, "Crittografata / LVM");
+                            });
                         });
-                    });
+                });
             });
 
         let vols = disks::flat_volumes(&disks);
         let sel = self.disk_selected.clone();
-        let w = ui.available_width();
-        ui.scope(|ui| {
+        content_frame(ui).show(ui, |ui| {
+            let w = ui.available_width() - 64.0;
             TableBuilder::new(ui)
                 .striped(true)
                 .resizable(true)
@@ -1428,11 +2029,11 @@ impl WinPanApp {
                 .column(Column::initial(w * 0.08).clip(true))
                 .column(Column::initial(w * 0.06).clip(true))
                 .column(Column::initial(w * 0.08).clip(true))
-                .column(Column::initial(w * 0.22).clip(true))
+                .column(Column::initial(w * 0.21).clip(true))
                 .column(Column::initial(w * 0.1).clip(true))
-                .column(Column::initial(w * 0.12).clip(true))
-                .column(Column::remainder().at_least(50.0).clip(true))
-                .header(22.0, |mut h| {
+                .column(Column::initial(w * 0.11).clip(true))
+                .column(Column::remainder().at_least(70.0).clip(true))
+                .header(ROW_H, |mut h| {
                     for t in [
                         "Volume",
                         "Layout",
@@ -1440,7 +2041,7 @@ impl WinPanApp {
                         "File system",
                         "Stato",
                         "Capacità",
-                        "Spazio disponibile",
+                        "Disponibile",
                         "% libero",
                     ] {
                         h.col(|ui| {
@@ -1449,12 +2050,16 @@ impl WinPanApp {
                     }
                 })
                 .body(|body| {
-                    body.rows(20.0, vols.len(), |mut row| {
+                    body.rows(ROW_H, vols.len(), |mut row| {
                         let v = vols[row.index()];
                         row.set_selected(sel.as_deref() == Some(v.path.as_str()));
                         row.col(|ui| {
-                            ui.label(v.title())
-                                .on_hover_text(format!("{}\nUUID: {}", v.path, v.uuid));
+                            icon_label(
+                                ui,
+                                RichText::new("▰").color(segment_color(v, p)),
+                                RichText::new(v.title()),
+                            )
+                            .on_hover_text(format!("{}\nUUID: {}", v.path, v.uuid));
                         });
                         row.col(|ui| {
                             ui.label(match v.kind.as_str() {
@@ -1479,9 +2084,9 @@ impl WinPanApp {
                             ui.label(v.fsavail.map(human_size).unwrap_or_default());
                         });
                         row.col(|ui| {
-                            if let (Some(a), true) = (v.fsavail, v.size > 0) {
-                                let total = v.fsused.map(|u| u + a).unwrap_or(v.size).max(1);
-                                ui.label(format!("{} %", a * 100 / total));
+                            if let Some(free) = free_fraction(v) {
+                                usage_bar(ui, 1.0 - free, 46.0, p);
+                                ui.label(format!("{:.0} %", free * 100.0));
                             }
                         });
                         if row.response().clicked() {
@@ -1497,69 +2102,453 @@ impl WinPanApp {
     }
 }
 
+// ---------------------------------------------------------------- widgets
+
+fn parent_of(n: Node) -> Option<Node> {
+    match n {
+        Node::Root => None,
+        Node::SystemTools | Node::Storage | Node::ServicesApps => Some(Node::Root),
+        Node::EventViewer | Node::Devices => Some(Node::SystemTools),
+        Node::EventLog(_) => Some(Node::EventViewer),
+        Node::DiskMgmt => Some(Node::Storage),
+        Node::Services => Some(Node::ServicesApps),
+    }
+}
+
+fn ancestors(n: Node) -> Vec<Node> {
+    let mut v = vec![];
+    let mut cur = parent_of(n);
+    while let Some(p) = cur {
+        v.push(p);
+        cur = parent_of(p);
+    }
+    v
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {many}")
+    }
+}
+
+fn icon_label(ui: &mut Ui, icon: RichText, text: RichText) -> egui::Response {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        ui.label(icon);
+        ui.label(text)
+    })
+    .inner
+}
+
+fn no_text_focus(ui: &Ui) -> bool {
+    ui.ctx().memory(|m| m.focused().is_none())
+}
+
+struct TreeRow {
+    resp: egui::Response,
+    toggle: bool,
+}
+
+/// A full-width tree row with expander arrow, colored icon, label and optional badge/count,
+/// highlighted on hover and selection like the Windows tree view.
+#[allow(clippy::too_many_arguments)]
+fn tree_row(
+    ui: &mut Ui,
+    depth: usize,
+    expander: Option<bool>,
+    glyph: &str,
+    color: Color32,
+    label: &str,
+    selected: bool,
+    badge: Option<(&str, Color32)>,
+    count: Option<usize>,
+) -> TreeRow {
+    let p = pal(ui);
+    let width = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::click());
+    let painter = ui.painter();
+    if selected {
+        painter.rect_filled(rect, CornerRadius::same(4), p.sel_bg);
+        painter.rect_filled(
+            Rect::from_min_size(rect.min + vec2(0.0, 5.0), vec2(3.0, ROW_H - 10.0)),
+            CornerRadius::same(2),
+            p.accent,
+        );
+    } else if resp.hovered() {
+        painter.rect_filled(
+            rect,
+            CornerRadius::same(4),
+            ui.visuals().widgets.hovered.weak_bg_fill,
+        );
+    }
+    let text_color = ui.visuals().text_color();
+    let mut x = rect.min.x + 6.0 + depth as f32 * 16.0;
+    let cy = rect.center().y;
+    let mut toggle = false;
+    if let Some(open) = expander {
+        let arrow_rect = Rect::from_center_size(egui::pos2(x + 6.0, cy), vec2(16.0, ROW_H));
+        let ar = ui.interact(arrow_rect, resp.id.with("arrow"), Sense::click());
+        toggle = ar.clicked();
+        let arrow_color = if ar.hovered() {
+            text_color
+        } else {
+            p.text_muted
+        };
+        ui.painter().text(
+            egui::pos2(x + 6.0, cy),
+            Align2::CENTER_CENTER,
+            if open { "⏷" } else { "⏵" },
+            FontId::proportional(11.0),
+            arrow_color,
+        );
+    }
+    x += 16.0;
+    let painter = ui.painter();
+    painter.text(
+        egui::pos2(x + 8.0, cy),
+        Align2::CENTER_CENTER,
+        glyph,
+        FontId::proportional(14.0),
+        color,
+    );
+    x += 22.0;
+    let galley = painter.layout_no_wrap(label.to_string(), FontId::proportional(13.5), text_color);
+    let text_w = galley.size().x;
+    let clip = painter.with_clip_rect(rect.intersect(ui.clip_rect()));
+    clip.galley(
+        egui::pos2(x, cy - galley.size().y / 2.0),
+        galley,
+        text_color,
+    );
+    x += text_w + 6.0;
+    if let Some(n) = count {
+        clip.text(
+            egui::pos2(x, cy),
+            Align2::LEFT_CENTER,
+            format!("({n})"),
+            FontId::proportional(12.0),
+            p.text_muted,
+        );
+        x += 30.0;
+    }
+    if let Some((g, c)) = badge {
+        clip.text(
+            egui::pos2(x, cy),
+            Align2::LEFT_CENTER,
+            g,
+            FontId::proportional(13.0),
+            c,
+        );
+    }
+    TreeRow { resp, toggle }
+}
+
+fn page_header(ui: &mut Ui, glyph: &str, color: Color32, title: &str, subtitle: &str) {
+    let p = pal(ui);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(glyph).size(30.0).color(color));
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.label(RichText::new(title).size(20.0).strong());
+            ui.label(RichText::new(subtitle).color(p.text_muted));
+        });
+    });
+    ui.add_space(8.0);
+}
+
+fn card_frame(ui: &Ui) -> egui::Frame {
+    let p = pal(ui);
+    egui::Frame::new()
+        .fill(p.card)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(egui::Margin::same(10))
+}
+
+/// White (or dark) area holding tables and trees, like the content pane of an MMC snap-in.
+fn content_frame(ui: &Ui) -> egui::Frame {
+    let p = pal(ui);
+    egui::Frame::new()
+        .fill(p.content)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(egui::Margin::same(4))
+}
+
+fn clickable_card(
+    ui: &mut Ui,
+    width: f32,
+    height: f32,
+    add: impl FnOnce(&mut Ui),
+) -> egui::Response {
+    let p = pal(ui);
+    let resp = card_frame(ui)
+        .show(ui, |ui| {
+            ui.set_width(width - 22.0);
+            ui.set_min_height(height);
+            add(ui);
+        })
+        .response
+        .interact(Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.hovered() {
+        ui.painter().rect_stroke(
+            resp.rect,
+            CornerRadius::same(6),
+            Stroke::new(1.5, p.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    resp
+}
+
+/// Lays out `count` cards in as many columns as fit (each at least `min_w` wide).
+/// Returns the index of the clicked card.
+fn card_grid(
+    ui: &mut Ui,
+    count: usize,
+    min_w: f32,
+    mut card: impl FnMut(&mut Ui, usize, f32) -> bool,
+) -> Option<usize> {
+    let gap = 12.0;
+    let avail = ui.available_width();
+    let cols = (((avail + gap) / (min_w + gap)).floor() as usize).clamp(1, count.max(1));
+    let w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+    let mut clicked = None;
+    for start in (0..count).step_by(cols) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for i in start..(start + cols).min(count) {
+                if card(ui, i, w) {
+                    clicked = Some(i);
+                }
+            }
+        });
+        ui.add_space(gap - 4.0);
+    }
+    clicked
+}
+
+fn status_card(
+    ui: &mut Ui,
+    width: f32,
+    glyph: &str,
+    color: Color32,
+    title: &str,
+    text: &str,
+) -> egui::Response {
+    clickable_card(ui, width, 52.0, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(glyph).size(26.0).color(color));
+            ui.vertical(|ui| {
+                ui.label(RichText::new(title).strong());
+                ui.label(text);
+            });
+        });
+    })
+}
+
+fn tile(
+    ui: &mut Ui,
+    width: f32,
+    glyph: &str,
+    color: Color32,
+    title: &str,
+    desc: &str,
+) -> egui::Response {
+    let muted = pal(ui).text_muted;
+    clickable_card(ui, width, 44.0, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(glyph).size(28.0).color(color));
+            ui.add_space(4.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new(title).strong().size(14.5));
+                ui.label(RichText::new(desc).color(muted));
+            });
+        });
+    })
+}
+
+fn tabs(ui: &mut Ui, current: &mut usize, names: &[&str]) {
+    let p = pal(ui);
+    ui.horizontal(|ui| {
+        for (i, n) in names.iter().enumerate() {
+            let sel = *current == i;
+            let r = ui.add(
+                egui::Button::new(if sel {
+                    RichText::new(*n).strong()
+                } else {
+                    RichText::new(*n)
+                })
+                .frame_when_inactive(false)
+                .min_size(vec2(70.0, 26.0)),
+            );
+            if sel {
+                let y = r.rect.bottom() + 1.0;
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(r.rect.left() + 8.0, y),
+                        egui::pos2(r.rect.right() - 8.0, y),
+                    ],
+                    Stroke::new(2.5, p.accent),
+                );
+            }
+            if r.clicked() {
+                *current = i;
+            }
+        }
+    });
+    ui.separator();
+}
+
+fn search_box(ui: &mut Ui, text: &mut String, hint: &str, width: f32) {
+    ui.add(
+        egui::TextEdit::singleline(text)
+            .hint_text(format!("🔍  {hint}"))
+            .desired_width(width),
+    );
+    if !text.is_empty() && ui.small_button("✖").on_hover_text("Cancella").clicked() {
+        text.clear();
+    }
+}
+
+fn chip(ui: &mut Ui, glyph: &str, color: Color32, text: &str) {
+    let p = pal(ui);
+    egui::Frame::new()
+        .fill(p.card)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(egui::Margin::symmetric(8, 2))
+        .show(ui, |ui| {
+            icon_label(ui, RichText::new(glyph).color(color), RichText::new(text));
+        });
+}
+
+fn status_dot(ui: &mut Ui, s: &Service, p: &Palette) {
+    let color = match s.active_state.as_str() {
+        "failed" => p.error,
+        "activating" | "deactivating" | "reloading" => p.warn,
+        _ if s.sub_state == "exited" => p.info,
+        "active" => p.ok,
+        _ => p.text_muted.gamma_multiply(0.6),
+    };
+    let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+    ui.painter().circle_filled(r.center(), 4.0, color);
+}
+
+fn usage_bar(ui: &mut Ui, used: f32, width: f32, p: &Palette) {
+    let (r, _) = ui.allocate_exact_size(vec2(width, 8.0), Sense::hover());
+    ui.painter()
+        .rect_filled(r, CornerRadius::same(3), p.usage_bg);
+    let color = if used > 0.9 {
+        p.error
+    } else if used > 0.75 {
+        p.warn
+    } else {
+        p.part_primary
+    };
+    let fill = Rect::from_min_size(r.min, vec2(r.width() * used.clamp(0.0, 1.0), r.height()));
+    ui.painter().rect_filled(fill, CornerRadius::same(3), color);
+}
+
+fn free_fraction(v: &Volume) -> Option<f32> {
+    let avail = v.fsavail?;
+    let total = v.fsused.map(|u| u + avail).unwrap_or(v.size).max(1);
+    Some(avail as f32 / total as f32)
+}
+
 fn legend(ui: &mut Ui, color: Color32, text: &str) {
-    let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), Sense::hover());
-    ui.painter().rect_filled(r, 0.0, color);
+    let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+    ui.painter().rect_filled(r, CornerRadius::same(2), color);
     ui.label(text);
     ui.add_space(10.0);
 }
 
-fn segment_color(v: &Volume) -> Color32 {
+fn segment_color(v: &Volume, p: &Palette) -> Color32 {
     if v.fstype == "crypto_LUKS" || v.fstype == "LVM2_member" || !v.children.is_empty() {
-        Color32::from_rgb(120, 60, 160)
+        p.part_special
     } else {
-        WIN_BLUE
+        p.part_primary
     }
 }
 
 /// One row of the graphical disk map: info box on the left, partitions on the right.
 fn disk_row(ui: &mut Ui, d: &Disk, selected: Option<&str>) -> Option<String> {
-    let height = 74.0;
+    let p = pal(ui);
+    let height = 82.0;
     let width = ui.available_width().max(400.0);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let painter = ui.painter_at(rect);
     let text_color = ui.visuals().text_color();
-    let font = egui::FontId::proportional(12.0);
-    let bold = egui::FontId::proportional(13.0);
+    let font = FontId::proportional(12.0);
+    let bold = FontId::proportional(13.5);
+    let radius = CornerRadius::same(4);
 
     // Left info box.
-    let info = egui::Rect::from_min_size(rect.min, egui::vec2(150.0, height));
-    painter.rect_filled(info, 0.0, Color32::from_rgb(230, 232, 235));
+    let info = Rect::from_min_size(rect.min, vec2(160.0, height));
+    painter.rect_filled(info, radius, p.header_band);
     painter.rect_stroke(
         info,
-        0.0,
-        Stroke::new(1.0, Color32::GRAY),
+        radius,
+        Stroke::new(1.0, p.border),
         egui::StrokeKind::Inside,
     );
-    let label = if d.volume.name.starts_with("sr") {
-        format!("CD-ROM {}", d.index)
+    let (glyph, label) = if d.volume.name.starts_with("sr") {
+        ("💿", format!("CD-ROM {}", d.index))
+    } else if d.removable {
+        ("🔌", format!("Disco {}", d.index))
     } else {
-        format!("Disco {}", d.index)
+        ("🖴", format!("Disco {}", d.index))
     };
+    painter.text(
+        info.min + vec2(8.0, 8.0),
+        Align2::LEFT_TOP,
+        glyph,
+        FontId::proportional(15.0),
+        IC_PURPLE,
+    );
+    painter.text(
+        info.min + vec2(30.0, 8.0),
+        Align2::LEFT_TOP,
+        label,
+        bold.clone(),
+        text_color,
+    );
     let lines = [
-        (label, bold.clone()),
-        (d.kind_label().to_string(), font.clone()),
-        (human_size(d.volume.size), font.clone()),
-        ("Online".to_string(), font.clone()),
+        d.kind_label().to_string(),
+        human_size(d.volume.size),
+        if d.model.is_empty() {
+            "Online".to_string()
+        } else {
+            d.model.clone()
+        },
     ];
-    for (i, (t, f)) in lines.into_iter().enumerate() {
-        painter.text(
-            info.min + egui::vec2(6.0, 6.0 + i as f32 * 16.0),
-            egui::Align2::LEFT_TOP,
+    let info_clip = painter.with_clip_rect(info.shrink(2.0));
+    for (i, t) in lines.into_iter().enumerate() {
+        info_clip.text(
+            info.min + vec2(8.0, 28.0 + i as f32 * 16.0),
+            Align2::LEFT_TOP,
             t,
-            f,
-            text_color,
+            font.clone(),
+            if i == 2 { p.text_muted } else { text_color },
         );
     }
     let resp = ui.interact(info, ui.scope_id().with(("disk", d.index)), Sense::hover());
     resp.on_hover_text(format!(
         "{}\nModello: {}\nSeriale: {}\nConnessione: {}\nTabella partizioni: {}\nProtetto da scrittura: {}",
-        d.volume.path, d.model, d.serial, d.transport, d.table, if d.readonly { "Sì" } else { "No" }
+        d.volume.path,
+        d.model,
+        d.serial,
+        d.transport,
+        d.table,
+        if d.readonly { "Sì" } else { "No" }
     ));
 
     // Partitions.
     let segs = d.segments();
-    let area = egui::Rect::from_min_max(egui::pos2(info.max.x + 2.0, rect.min.y), rect.max);
+    let area = Rect::from_min_max(egui::pos2(info.max.x + 4.0, rect.min.y), rect.max);
     let total: u64 = segs
         .iter()
         .map(|s| match s {
@@ -1568,7 +2557,7 @@ fn disk_row(ui: &mut Ui, d: &Disk, selected: Option<&str>) -> Option<String> {
         })
         .sum::<u64>()
         .max(1);
-    let min_w = 90.0_f32.min(area.width() / segs.len().max(1) as f32);
+    let min_w = 96.0_f32.min(area.width() / segs.len().max(1) as f32);
     let flexible = area.width() - min_w * segs.len() as f32;
     let mut x = area.min.x;
     let mut clicked = None;
@@ -1578,71 +2567,94 @@ fn disk_row(ui: &mut Ui, d: &Disk, selected: Option<&str>) -> Option<String> {
             Segment::Free(n) => *n,
         };
         let w = min_w + flexible.max(0.0) * size as f32 / total as f32;
-        let r = egui::Rect::from_min_size(egui::pos2(x, area.min.y), egui::vec2(w - 2.0, height));
+        let r = Rect::from_min_size(egui::pos2(x, area.min.y), vec2(w - 4.0, height));
         x += w;
-        let (stripe, title, l2, l3, path) = match s {
+        let (stripe, title, l2, l3, path, free) = match s {
             Segment::Part(v) => (
-                segment_color(v),
+                segment_color(v, p),
                 v.title(),
                 format!("{} {}", human_size(v.size), v.fs_display()),
                 v.status(),
                 Some(v.path.clone()),
+                free_fraction(v),
             ),
             Segment::Free(n) => (
-                Color32::BLACK,
-                String::new(),
+                p.unallocated,
+                "Non allocato".to_string(),
                 human_size(*n),
-                "Non allocato".into(),
+                String::new(),
+                None,
                 None,
             ),
         };
+        let seg_resp = path
+            .as_ref()
+            .map(|_| ui.interact(r, ui.scope_id().with(("seg", d.index, i)), Sense::click()));
+        let hovered = seg_resp.as_ref().is_some_and(|r| r.hovered());
         let is_sel = path.is_some() && path.as_deref() == selected;
-        painter.rect_filled(r, 0.0, if is_sel { SEL_BG } else { Color32::WHITE });
+        let bg = if is_sel {
+            p.sel_bg
+        } else if hovered {
+            ui.visuals().widgets.hovered.weak_bg_fill
+        } else {
+            p.content
+        };
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(r, radius, bg);
         painter.rect_stroke(
             r,
-            0.0,
-            Stroke::new(1.0, Color32::GRAY),
+            radius,
+            Stroke::new(
+                if is_sel { 1.5 } else { 1.0 },
+                if is_sel { p.accent } else { p.border },
+            ),
             egui::StrokeKind::Inside,
         );
         painter.rect_filled(
-            egui::Rect::from_min_size(r.min, egui::vec2(r.width(), 8.0)),
-            0.0,
+            Rect::from_min_size(r.min, vec2(r.width(), 7.0)),
+            CornerRadius {
+                nw: 4,
+                ne: 4,
+                sw: 0,
+                se: 0,
+            },
             stripe,
         );
-        if is_sel {
-            painter.rect_stroke(
-                r.shrink(2.0),
-                0.0,
-                Stroke::new(1.0, Color32::BLACK),
-                egui::StrokeKind::Inside,
-            );
-        }
         let clip = painter.with_clip_rect(r.shrink(3.0));
         clip.text(
-            r.min + egui::vec2(6.0, 14.0),
-            egui::Align2::LEFT_TOP,
+            r.min + vec2(8.0, 14.0),
+            Align2::LEFT_TOP,
             title,
             bold.clone(),
             text_color,
         );
         clip.text(
-            r.min + egui::vec2(6.0, 32.0),
-            egui::Align2::LEFT_TOP,
+            r.min + vec2(8.0, 33.0),
+            Align2::LEFT_TOP,
             l2,
             font.clone(),
             text_color,
         );
         clip.text(
-            r.min + egui::vec2(6.0, 48.0),
-            egui::Align2::LEFT_TOP,
+            r.min + vec2(8.0, 49.0),
+            Align2::LEFT_TOP,
             l3,
             font.clone(),
-            text_color,
+            p.text_muted,
         );
-        if let Some(p) = path {
-            let resp = ui.interact(r, ui.scope_id().with(("seg", d.index, i)), Sense::click());
+        if let Some(free) = free {
+            let bar = Rect::from_min_size(
+                r.min + vec2(8.0, 68.0),
+                vec2((r.width() - 16.0).max(0.0), 5.0),
+            );
+            clip.rect_filled(bar, CornerRadius::same(2), p.usage_bg);
+            let used = Rect::from_min_size(bar.min, vec2(bar.width() * (1.0 - free), bar.height()));
+            clip.rect_filled(used, CornerRadius::same(2), stripe);
+        }
+        if let Some(resp) = seg_resp {
+            let resp = resp.on_hover_text("Fai clic per selezionare");
             if resp.clicked() {
-                clicked = Some(p);
+                clicked = path;
             }
         }
     }
@@ -1650,65 +2662,84 @@ fn disk_row(ui: &mut Ui, d: &Disk, selected: Option<&str>) -> Option<String> {
 }
 
 fn event_details(ui: &mut Ui, ev: &Event) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(format!("Evento — {}", ev.source)).strong());
-    });
-    ui.separator();
-    egui::ScrollArea::vertical()
-        .auto_shrink(false)
-        .show(ui, |ui| {
-            egui::Frame::new()
-                .fill(Color32::WHITE)
-                .stroke(Stroke::new(1.0, Color32::LIGHT_GRAY))
-                .inner_margin(6.0)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.add(egui::Label::new(&ev.message).selectable(true).wrap());
-                });
-            ui.add_space(6.0);
-            egui::Grid::new("ev_grid")
-                .num_columns(4)
-                .spacing([16.0, 4.0])
-                .show(ui, |ui| {
-                    ui.label("Nome registro:");
-                    ui.label("journald");
-                    ui.label("Origine:");
-                    ui.label(&ev.source);
-                    ui.end_row();
-                    ui.label("Data e ora:");
-                    ui.label(&ev.time);
-                    ui.label("Unità:");
-                    ui.label(&ev.unit);
-                    ui.end_row();
-                    ui.label("Livello:");
-                    ui.label(RichText::new(ev.level.label()).color(ev.level.color()));
-                    ui.label("PID:");
-                    ui.label(&ev.pid);
-                    ui.end_row();
-                    ui.label("Computer:");
-                    ui.label(&ev.host);
-                    ui.end_row();
-                });
-            egui::CollapsingHeader::new("Tutti i campi (dettagli)").show(ui, |ui| {
-                egui::Grid::new("ev_fields")
-                    .num_columns(2)
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for (k, v) in &ev.fields {
-                            ui.label(RichText::new(k).monospace());
-                            ui.add(egui::Label::new(v).selectable(true).wrap());
-                            ui.end_row();
-                        }
-                    });
-            });
+    let p = pal(ui);
+    card_frame(ui).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.set_min_height(ui.available_height());
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(ev.level.icon())
+                    .size(18.0)
+                    .color(level_color(ev.level, p)),
+            );
+            ui.label(
+                RichText::new(format!("Evento — {}", ev.source))
+                    .strong()
+                    .size(14.5),
+            );
         });
+        ui.add_space(4.0);
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                egui::Frame::new()
+                    .fill(p.content)
+                    .stroke(Stroke::new(1.0, p.border))
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(8.0)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add(egui::Label::new(&ev.message).selectable(true).wrap());
+                    });
+                ui.add_space(8.0);
+                let k = |t: &str| RichText::new(t).color(p.text_muted);
+                egui::Grid::new("ev_grid")
+                    .num_columns(4)
+                    .spacing([16.0, 5.0])
+                    .show(ui, |ui| {
+                        ui.label(k("Registro:"));
+                        ui.label("journald");
+                        ui.label(k("Origine:"));
+                        ui.label(&ev.source);
+                        ui.end_row();
+                        ui.label(k("Data e ora:"));
+                        ui.label(&ev.time);
+                        ui.label(k("Unità:"));
+                        ui.label(&ev.unit);
+                        ui.end_row();
+                        ui.label(k("Livello:"));
+                        ui.label(RichText::new(ev.level.label()).color(level_color(ev.level, p)));
+                        ui.label(k("PID:"));
+                        ui.label(&ev.pid);
+                        ui.end_row();
+                        ui.label(k("Computer:"));
+                        ui.label(&ev.host);
+                        ui.end_row();
+                    });
+                ui.add_space(4.0);
+                egui::CollapsingHeader::new("Tutti i campi (dettagli tecnici)").show(ui, |ui| {
+                    egui::Grid::new("ev_fields")
+                        .num_columns(2)
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for (k, v) in &ev.fields {
+                                ui.label(RichText::new(k).monospace().color(p.text_muted));
+                                ui.add(egui::Label::new(v).selectable(true).wrap());
+                                ui.end_row();
+                            }
+                        });
+                });
+            });
+    });
 }
 
 fn list_box(ui: &mut Ui, id: &str, items: &[String]) {
+    let p = pal(ui);
     egui::Frame::new()
-        .fill(Color32::WHITE)
-        .stroke(Stroke::new(1.0, Color32::LIGHT_GRAY))
-        .inner_margin(4.0)
+        .fill(p.content)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(6.0)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             egui::ScrollArea::vertical()
@@ -1716,58 +2747,136 @@ fn list_box(ui: &mut Ui, id: &str, items: &[String]) {
                 .max_height(140.0)
                 .show(ui, |ui| {
                     if items.is_empty() {
-                        ui.label(RichText::new("(nessuno)").weak());
+                        ui.label(RichText::new("(nessuno)").color(p.text_muted));
                     }
                     for i in items {
-                        ui.label(format!("⚙ {i}"));
+                        icon_label(ui, RichText::new("⚙").color(IC_GRAY), RichText::new(i));
                     }
                 });
         });
 }
 
-fn error_box(ui: &mut Ui, title: &str, msg: &str) {
+fn info_banner(ui: &mut Ui, glyph: &str, text: &str) {
+    let p = pal(ui);
     egui::Frame::new()
-        .fill(Color32::from_rgb(253, 236, 234))
-        .stroke(Stroke::new(1.0, Color32::from_rgb(220, 120, 110)))
-        .inner_margin(10.0)
+        .fill(p.banner_bg)
+        .stroke(Stroke::new(1.0, p.banner_border))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(egui::Margin::symmetric(10, 7))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(format!("❌ {title}")).strong());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(glyph).size(15.0));
+                ui.add(egui::Label::new(text).wrap());
+            });
+        });
+}
+
+fn error_box(ui: &mut Ui, title: &str, msg: &str) {
+    let p = pal(ui);
+    egui::Frame::new()
+        .fill(p.error_bg)
+        .stroke(Stroke::new(1.0, p.error_border))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(12.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(format!("✖  {title}")).strong().color(p.error));
+            ui.add_space(4.0);
             ui.add(egui::Label::new(msg).wrap());
         });
 }
 
 impl eframe::App for WinPanApp {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        storage.set_string("theme", self.theme_choice.key().into());
+        storage.set_string("show_tree", if self.show_tree { "1" } else { "0" }.into());
+        storage.set_string(
+            "show_actions",
+            if self.show_actions { "1" } else { "0" }.into(),
+        );
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.follow_system_theme(&ctx);
         self.poll_tasks(&ctx);
         self.ensure_loaded(&ctx);
 
-        if ui.input(|i| i.key_pressed(egui::Key::F5)) {
+        let (f5, back, fwd) = ui.input(|i| {
+            (
+                i.key_pressed(egui::Key::F5),
+                i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft),
+                i.modifiers.alt && i.key_pressed(egui::Key::ArrowRight),
+            )
+        });
+        if f5 {
             self.refresh(&ctx);
         }
+        if back {
+            self.go_back();
+        }
+        if fwd {
+            self.go_forward();
+        }
 
-        egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
-        egui::Panel::top("toolbar").show(ui, |ui| {
-            ui.add_space(2.0);
-            self.toolbar(ui);
-            ui.add_space(2.0);
-        });
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(&self.status);
+        let p = pal(ui);
+        egui::Panel::top("menu")
+            .frame(
+                egui::Frame::new()
+                    .fill(p.window)
+                    .inner_margin(egui::Margin::symmetric(6, 3)),
+            )
+            .show(ui, |ui| self.menu_bar(ui));
+        egui::Panel::top("toolbar")
+            .frame(
+                egui::Frame::new()
+                    .fill(p.window)
+                    .inner_margin(egui::Margin::symmetric(6, 3)),
+            )
+            .show(ui, |ui| self.toolbar(ui));
+        egui::Panel::bottom("status")
+            .frame(
+                egui::Frame::new()
+                    .fill(p.window)
+                    .inner_margin(egui::Margin::symmetric(10, 4)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&self.status).small());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let theme = match self.theme_choice {
+                            ThemeChoice::System => "Tema: automatico",
+                            ThemeChoice::Light => "Tema: chiaro",
+                            ThemeChoice::Dark => "Tema: scuro",
+                        };
+                        ui.label(RichText::new(theme).small().color(p.text_muted));
+                        if crate::demo::enabled() {
+                            ui.separator();
+                            ui.label(
+                                RichText::new("MODALITÀ DIMOSTRATIVA: dati di esempio")
+                                    .small()
+                                    .color(p.warn),
+                            );
+                        }
+                    });
+                });
             });
-        });
         if self.show_tree {
             egui::Panel::left("tree")
                 .resizable(true)
-                .default_size(250.0)
-                .min_size(160.0)
+                .default_size(260.0)
+                .min_size(170.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(p.sidebar)
+                        .inner_margin(egui::Margin::symmetric(6, 6)),
+                )
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .auto_shrink(false)
                         .show(ui, |ui| {
-                            ui.add_space(4.0);
+                            ui.spacing_mut().item_spacing.y = 1.0;
                             self.tree(ui, Node::Root, 0);
                         });
                 });
@@ -1775,20 +2884,31 @@ impl eframe::App for WinPanApp {
         if self.show_actions {
             egui::Panel::right("actions")
                 .resizable(true)
-                .default_size(210.0)
-                .min_size(150.0)
+                .default_size(220.0)
+                .min_size(160.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(p.sidebar)
+                        .inner_margin(egui::Margin::symmetric(8, 4)),
+                )
                 .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
                     self.actions_pane(ui);
                 });
         }
-        egui::CentralPanel::default().show(ui, |ui| match self.node {
-            Node::Devices => self.page_devices(ui),
-            Node::Services => self.page_services(ui),
-            Node::EventLog(l) => self.page_events(ui, l),
-            Node::DiskMgmt => self.page_disks(ui),
-            Node::EventViewer => self.page_overview(ui, Node::EventViewer),
-            n => self.page_overview(ui, n),
-        });
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(p.window)
+                    .inner_margin(egui::Margin::same(12)),
+            )
+            .show(ui, |ui| match self.node {
+                Node::Devices => self.page_devices(ui),
+                Node::Services => self.page_services(ui),
+                Node::EventLog(l) => self.page_events(ui, l),
+                Node::DiskMgmt => self.page_disks(ui),
+                n => self.page_home(ui, n),
+            });
 
         self.device_window(&ctx);
         self.service_window(&ctx);
@@ -1799,10 +2919,22 @@ impl eframe::App for WinPanApp {
                 .collapsible(false)
                 .resizable(false)
                 .show(&ctx, |ui| {
-                    ui.heading("WinPan");
-                    ui.label(format!("Versione {}", env!("CARGO_PKG_VERSION")));
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("💻").size(34.0).color(IC_BLUE));
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("WinPan").size(20.0).strong());
+                            ui.label(format!("Versione {}", env!("CARGO_PKG_VERSION")));
+                        });
+                    });
+                    ui.add_space(6.0);
                     ui.label("Gestione computer in stile Windows per Linux.");
-                    ui.label("Dispositivi: sysfs · Servizi: systemd (D-Bus) · Eventi: journald · Dischi: lsblk (sola lettura)");
+                    ui.label(
+                        RichText::new(
+                            "Dispositivi: sysfs · Servizi: systemd (D-Bus) · Eventi: journald · Dischi: lsblk (sola lettura)",
+                        )
+                        .small()
+                        .color(pal(ui).text_muted),
+                    );
                 });
         }
         if let Some((title, msg)) = self.error_dialog.clone() {
@@ -1810,13 +2942,20 @@ impl eframe::App for WinPanApp {
             egui::Window::new(title)
                 .collapsible(false)
                 .resizable(false)
+                .default_width(420.0)
+                .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .open(&mut open)
                 .show(&ctx, |ui| {
-                    ui.label(RichText::new("❌ Operazione non riuscita").strong());
-                    ui.add(egui::Label::new(msg).wrap());
-                    if ui.button("OK").clicked() {
-                        self.error_dialog = None;
-                    }
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("✖").size(26.0).color(pal(ui).error));
+                        ui.add(egui::Label::new(msg).wrap());
+                    });
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                        if ui.button("   OK   ").clicked() {
+                            self.error_dialog = None;
+                        }
+                    });
                 });
             if !open {
                 self.error_dialog = None;

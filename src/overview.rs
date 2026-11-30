@@ -44,6 +44,13 @@ fn meminfo(key: &str) -> Option<u64> {
 }
 
 impl Overview {
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.rows
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    }
+
     pub fn load() -> Self {
         let mut rows = Vec::new();
         let mut push = |k: &str, v: Option<String>| {

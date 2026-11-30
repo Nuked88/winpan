@@ -6,7 +6,12 @@ registro eventi, dischi. Su Linux le stesse informazioni ci sono tutte, ma spars
 nativa con lo stesso layout di Windows**: albero della console a sinistra, dettagli al centro,
 riquadro **Azioni** a destra.
 
-![Panoramica](docs/screenshots/panoramica.png)
+| Tema chiaro | Tema scuro |
+|---|---|
+| ![Panoramica, tema chiaro](docs/screenshots/panoramica_chiaro.png) | ![Panoramica, tema scuro](docs/screenshots/panoramica_scuro.png) |
+
+La pagina iniziale riassume lo stato del computer: dispositivi senza driver, servizi non riusciti,
+errori nelle ultime 24 ore. Ogni riquadro porta dritto al punto giusto.
 
 ## Cosa c'è
 
@@ -25,12 +30,30 @@ Da *Servizi* si passa al *Visualizzatore eventi* già filtrato su quel servizio 
 
 | Dispositivi | Servizi |
 |---|---|
-| ![Gestione dispositivi](docs/screenshots/dispositivi.png) | ![Servizi](docs/screenshots/servizi.png) |
+| ![Gestione dispositivi](docs/screenshots/dispositivi_chiaro.png) | ![Servizi](docs/screenshots/servizi_scuro.png) |
 | **Visualizzatore eventi** | **Gestione disco (sola lettura)** |
-| ![Visualizzatore eventi](docs/screenshots/eventi.png) | ![Gestione disco](docs/screenshots/dischi.png) |
+| ![Visualizzatore eventi](docs/screenshots/eventi_scuro.png) | ![Gestione disco](docs/screenshots/dischi_chiaro.png) |
 
 > Gli screenshot di Servizi, Eventi e Dischi sono in modalità dimostrativa (vedi sotto), perché
 > sono stati fatti in un container senza systemd. Gestione dispositivi mostra hardware reale.
+
+## Tema chiaro e scuro
+
+WinPan segue il tema del desktop (GNOME, KDE, Cinnamon e altri, tramite il portale XDG o
+`gsettings`) e cambia da solo, senza riavviare, se passi da chiaro a scuro. Puoi anche forzarlo da
+**Visualizza → Tema** o con il pulsante ☀/🌙 nella barra degli strumenti: la scelta viene
+ricordata. Il testo usa il font di sistema.
+
+## Scorciatoie
+
+| Tasto | Azione |
+|---|---|
+| F5 | Aggiorna |
+| Alt+← / Alt+→ | Indietro / Avanti |
+| ↑ / ↓ | Sposta la selezione in Servizi ed Eventi |
+| Invio | Apre le Proprietà |
+| Ctrl + / Ctrl − / Ctrl 0 | Ingrandisci / riduci / dimensione normale |
+| Clic destro | Menu contestuale (Avvia, Arresta, Proprietà…) |
 
 ## Installazione
 
@@ -48,6 +71,7 @@ Per averla nel menu delle applicazioni come "Gestione computer":
 ```bash
 install -Dm755 target/release/winpan ~/.local/bin/winpan
 install -Dm644 assets/winpan.desktop ~/.local/share/applications/winpan.desktop
+install -Dm644 assets/winpan.svg ~/.local/share/icons/hicolor/scalable/apps/winpan.svg
 ```
 
 Requisiti a runtime: systemd, `journalctl`, `lsblk` (util-linux), un agente polkit (già presente
@@ -56,7 +80,8 @@ in GNOME, KDE, Cinnamon, XFCE…). Funziona sia su X11 sia su Wayland. Non servo
 ### Leggere i registri di sistema
 
 Per vedere gli eventi di sistema (non solo i propri) l'utente deve essere nel gruppo
-`systemd-journal` (su molte distro anche `adm` va bene):
+`systemd-journal` (su molte distro anche `adm` o `wheel` vanno bene). Se non lo è, WinPan lo
+segnala nel Visualizzatore eventi e offre il comando da copiare:
 
 ```bash
 sudo usermod -aG systemd-journal $USER   # poi esci e rientra
@@ -64,9 +89,14 @@ sudo usermod -aG systemd-journal $USER   # poi esci e rientra
 
 ### Modalità dimostrativa
 
+Se avviare o arrestare un servizio richiede la password, compare la finestra di autenticazione del
+desktop (polkit). Se nessuna finestra risponde, WinPan riprova con `pkexec`. Gli errori di
+`systemctl` vengono spiegati in italiano, con i dettagli tecnici sotto.
+
 `winpan --demo` (o `WINPAN_DEMO=1`) mostra servizi, eventi e dischi di esempio e non esegue
 nessuna azione. Utile per provarla o per fare screenshot su macchine senza systemd.
-`WINPAN_START=devices|services|events|disks` apre direttamente una sezione.
+`WINPAN_START=devices|services|events|disks` apre direttamente una sezione,
+`WINPAN_THEME=light|dark` forza il tema.
 
 ## Perché egui
 
@@ -82,8 +112,8 @@ Ho valutato GTK4/libadwaita (gtk-rs), iced, Slint ed egui. La scelta è **egui (
   `cargo build` e basta, su qualsiasi distro, X11 o Wayland.
 - **Rust puro**, anche per D-Bus (`zbus`).
 
-Il compromesso è che l'aspetto non segue il tema del desktop. Per uno strumento che deve far
-sentire a casa chi viene da Windows, è un compromesso accettabile.
+Il compromesso è che i controlli non sono quelli GTK o Qt del desktop. Per questo WinPan legge
+da sé il tema chiaro o scuro e il font di sistema, e usa una palette ispirata a Windows 11.
 
 ## Struttura
 
@@ -95,7 +125,8 @@ src/
   services.rs   Servizi (systemd via D-Bus, azioni via systemctl + polkit)
   events.rs     Visualizzatore eventi (journald)
   disks.rs      Gestione disco, sola lettura (lsblk)
-  overview.rs   pagina iniziale con il riepilogo del sistema
+  overview.rs   dati della pagina iniziale
+  theme.rs      palette chiara/scura, font di sistema, rilevamento del tema del desktop, icona
   demo.rs       dati di esempio per --demo
 ```
 

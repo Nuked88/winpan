@@ -199,7 +199,39 @@ pub fn perform(action: Action, unit: &str) -> Result<(), String> {
             action.label()
         ));
     }
-    run("systemctl", &[action.verb(), "--", unit]).map(|_| ())
+    match run("systemctl", &[action.verb(), "--", unit]) {
+        Ok(_) => Ok(()),
+        // No polkit agent answered (or it refused): ask through pkexec,
+        // which shows the graphical password dialog of the desktop.
+        Err(e) if needs_auth(&e) => run("pkexec", &["systemctl", action.verb(), "--", unit])
+            .map(|_| ())
+            .map_err(|e2| friendly_error(&e2)),
+        Err(e) => Err(friendly_error(&e)),
+    }
+}
+
+fn needs_auth(err: &str) -> bool {
+    let e = err.to_lowercase();
+    e.contains("interactive authentication required")
+        || e.contains("access denied")
+        || e.contains("authentication is required")
+}
+
+/// Turns systemctl/pkexec errors into something a Windows user understands.
+fn friendly_error(err: &str) -> String {
+    let e = err.to_lowercase();
+    let hint = if e.contains("dismissed") || e.contains("not authorized") || needs_auth(err) {
+        "Autorizzazione negata o annullata: serve la password di amministratore."
+    } else if e.contains("masked") {
+        "Il servizio è bloccato (mascherato) e non può essere avviato. Per sbloccarlo: sudo systemctl unmask <nome>."
+    } else if e.contains("not found") || e.contains("not loaded") {
+        "Il servizio non esiste più o non è installato."
+    } else if e.contains("see \"systemctl status") || e.contains("control process exited") {
+        "Il servizio non è riuscito ad avviarsi. Usa \"Visualizza eventi\" per vedere il motivo."
+    } else {
+        "Operazione non riuscita."
+    };
+    format!("{hint}\n\nDettagli tecnici: {}", err.trim())
 }
 
 /// Extra data for the "Proprietà" window.
@@ -240,4 +272,25 @@ pub fn details(unit: &str) -> Result<Details, String> {
         }
     }
     Ok(Details { props })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auth_errors_become_plain_italian() {
+        let e = "Failed to start foo.service: Interactive authentication required.";
+        assert!(needs_auth(e));
+        assert!(friendly_error(e).starts_with("Autorizzazione negata"));
+        let e = "Failed to start foo.service: Unit foo.service is masked.";
+        assert!(friendly_error(e).contains("mascherato"));
+    }
+
+    #[test]
+    fn startup_labels_match_windows_terms() {
+        assert_eq!(startup_label("enabled"), "Automatico");
+        assert_eq!(startup_label("disabled"), "Disabilitato");
+        assert_eq!(startup_label("masked"), "Bloccato (mascherato)");
+    }
 }

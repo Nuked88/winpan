@@ -76,19 +76,24 @@ impl Level {
         }
     }
 
-    pub fn color(self) -> egui::Color32 {
-        match self {
-            Level::Critical => egui::Color32::from_rgb(160, 0, 0),
-            Level::Error => egui::Color32::from_rgb(200, 30, 30),
-            Level::Warning => egui::Color32::from_rgb(200, 140, 0),
-            Level::Information => egui::Color32::from_rgb(0, 100, 200),
-            Level::Verbose => egui::Color32::GRAY,
-        }
-    }
-
     pub fn index(self) -> usize {
         Level::ALL.iter().position(|l| *l == self).unwrap_or(0)
     }
+}
+
+/// True when the user can read the whole system journal (root, or a member of
+/// systemd-journal / adm / wheel). Otherwise journalctl silently shows only the user's own entries.
+pub fn has_full_access() -> bool {
+    if crate::demo::enabled() {
+        return true;
+    }
+    if crate::util::run("id", &["-u"]).is_ok_and(|u| u.trim() == "0") {
+        return true;
+    }
+    crate::util::run("id", &["-Gn"]).is_ok_and(|g| {
+        g.split_whitespace()
+            .any(|g| matches!(g, "systemd-journal" | "adm" | "wheel"))
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

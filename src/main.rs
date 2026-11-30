@@ -7,6 +7,7 @@ mod disks;
 mod events;
 mod overview;
 mod services;
+mod theme;
 mod util;
 
 fn main() -> eframe::Result {
@@ -15,7 +16,8 @@ fn main() -> eframe::Result {
             .with_title("Gestione computer")
             .with_app_id("winpan")
             .with_inner_size([1200.0, 760.0])
-            .with_min_inner_size([800.0, 500.0]),
+            .with_min_inner_size([800.0, 500.0])
+            .with_icon(theme::app_icon()),
         ..Default::default()
     };
     eframe::run_native(
